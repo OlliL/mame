@@ -205,7 +205,6 @@
 #include "cpu/z8000/z8000.h"
 #include "imagedev/floppy.h"
 #include "imagedev/harddriv.h"
-#include "machine/clock.h"
 #include "machine/ram.h"
 #include "machine/upd765.h"
 #include "machine/z8010.h"
@@ -400,6 +399,33 @@ private:
 
 	void install_memory(offs_t lrom_end, offs_t lram_start, offs_t lmem_end);
 	void baud_w(unsigned channel, int state);
+	void baud_edge(unsigned channel);
+	void baud_run(unsigned channel);
+	void baud_stop(unsigned channel);
+	void baud_wake(unsigned channel);
+	void baud_rxd_w(unsigned channel, int state);
+	void baud_reset(unsigned first, unsigned last);
+	TIMER_CALLBACK_MEMBER(baud_tick);
+	z80ctc_device &baud_ctc(unsigned channel, unsigned &ctc_channel);
+	uint8_t baud_count(unsigned channel) const;
+	uint8_t baud_ctc_r(unsigned channel);
+	void baud_ctc_w(unsigned channel, uint8_t data);
+	z80sio_device &baud_sio(unsigned channel) { return (channel < 4) ? *m_sio[channel >> 1] : ((channel < 6) ? *m_sio8_0 : *m_sio8_1); }
+	uint8_t sio_r(unsigned channel, bool control);
+	void sio_w(unsigned channel, bool control, uint8_t data);
+	uint8_t ctc8_0_r(offs_t offset) { return (offset == 0) ? baud_ctc_r(7) : m_ctc8[0]->read(offset); }
+	void ctc8_0_w(offs_t offset, uint8_t data) { if (offset == 0) baud_ctc_w(7, data); else m_ctc8[0]->write(offset, data); }
+	uint8_t ctc8_1_r(offs_t offset) { return (offset < 3) ? baud_ctc_r(4 + offset) : m_ctc8[1]->read(offset); }
+	void ctc8_1_w(offs_t offset, uint8_t data) { if (offset < 3) baud_ctc_w(4 + offset, data); else m_ctc8[1]->write(offset, data); }
+	uint8_t ctc16_0_r(offs_t offset) { return (offset < 3) ? baud_ctc_r(offset) : m_ctc[0]->read(offset); }
+	void ctc16_0_w(offs_t offset, uint8_t data) { if (offset < 3) baud_ctc_w(offset, data); else m_ctc[0]->write(offset, data); }
+	uint8_t ctc16_1_r(offs_t offset) { return (offset == 0) ? baud_ctc_r(3) : m_ctc[1]->read(offset); }
+	void ctc16_1_w(offs_t offset, uint8_t data) { if (offset == 0) baud_ctc_w(3, data); else m_ctc[1]->write(offset, data); }
+	// 8 bit board: A0 = C/D, A1 = B/A; 16 bit board: A1 = B/A, A2 = C/D
+	uint8_t sio8_r(offs_t offset) { return sio_r(4 + (offset >> 1), BIT(offset, 0)); }
+	void sio8_w(offs_t offset, uint8_t data) { sio_w(4 + (offset >> 1), BIT(offset, 0), data); }
+	uint8_t sio16_r(offs_t offset) { return sio_r((BIT(offset, 2) << 1) | BIT(offset, 0), BIT(offset, 1)); }
+	void sio16_w(offs_t offset, uint8_t data) { sio_w((BIT(offset, 2) << 1) | BIT(offset, 0), BIT(offset, 1), data); }
 	uint16_t stck_lram_r(offs_t offset, uint16_t mem_mask);
 	void stck_lram_w(offs_t offset, uint16_t data, uint16_t mem_mask);
 
@@ -441,7 +467,26 @@ private:
 	emu_timer *m_vi_timer = nullptr;              // fallback for the delayed VI request
 	bool m_vi_pending = false;                    // VI request waits for the next instruction fetch
 	bool m_vi_asserted = false;                   // VI line state seen by the CPU
-	bool m_baud_ff[8] = { };                      // divide by two flip-flops behind the CTC zero count outputs
+
+	// baud rate generators, see baud_w()
+	struct baud_generator
+	{
+		emu_timer *timer = nullptr;
+		uint64_t start = 0;         // when the time constant was loaded, in CTC clocks
+		uint16_t tconst = 0x100;
+		uint16_t idle = 0;          // edges left until the clock is stopped
+		uint8_t control = 0;        // last CTC control word
+		uint8_t down = 0;           // count at which the channel was stopped
+		uint8_t sio_reg = 0;        // register pointer of the SIO channel
+		bool load = false;          // the CTC channel expects a time constant
+		bool fast = false;          // counter mode without interrupt: handled here, not by the CTC
+		bool stopped = false;       // reset after it was handled here
+		bool active = false;        // the timer is running
+		bool rxd = true;
+		bool sync = false;          // synchronous mode, the clock must not stop
+		bool ff = false;            // divide by two flip-flop behind the zero count output
+	};
+	baud_generator m_baud[8];
 	optional_device<z80pio_device> m_u_pio0;      // 16 bit board: coupling PIO (to 8 bit)
 	optional_device<z80pio_device> m_u_pio1;      // 16 bit board: coupling PIO (from 8 bit)
 	optional_device<z80pio_device> m_u_pio2;      // 16 bit board: WDC
@@ -511,16 +556,15 @@ void p8k_state::p8k_iomap(address_map &map)
 {
 	map.global_mask(0xff);
 	map(0x00, 0x07).rw(FUNC(p8k_state::port0_r), FUNC(p8k_state::port0_w)); // MH7489
-	map(0x08, 0x0b).rw(m_ctc8[0], FUNC(z80ctc_device::read), FUNC(z80ctc_device::write));
+	map(0x08, 0x0b).rw(FUNC(p8k_state::ctc8_0_r), FUNC(p8k_state::ctc8_0_w));
 	map(0x0c, 0x0f).rw(FUNC(p8k_state::pio0_r), FUNC(p8k_state::pio0_w));
 	map(0x10, 0x10).w(FUNC(p8k_state::p16a_w));   // data to the 16 bit board
 	map(0x14, 0x14).w(FUNC(p8k_state::p16b_w));   // status/strobe/INT to the 16 bit board
 	map(0x18, 0x1b).rw(m_pio1, FUNC(z80pio_device::read_alt), FUNC(z80pio_device::write_alt));
 	map(0x1c, 0x1f).rw(m_pio2, FUNC(z80pio_device::read_alt), FUNC(z80pio_device::write_alt));
 	map(0x20, 0x21).m(m_i8272, FUNC(i8272a_device::map));
-	map(0x24, 0x27).rw(m_sio8_0, FUNC(z80sio_device::ba_cd_r), FUNC(z80sio_device::ba_cd_w));
-	map(0x28, 0x2b).rw(m_sio8_1, FUNC(z80sio_device::ba_cd_r), FUNC(z80sio_device::ba_cd_w));
-	map(0x2c, 0x2f).rw(m_ctc8[1], FUNC(z80ctc_device::read), FUNC(z80ctc_device::write));
+	map(0x24, 0x2b).rw(FUNC(p8k_state::sio8_r), FUNC(p8k_state::sio8_w));
+	map(0x2c, 0x2f).rw(FUNC(p8k_state::ctc8_1_r), FUNC(p8k_state::ctc8_1_w));
 	map(0x3c, 0x3c).rw(m_dma, FUNC(z80dma_device::read), FUNC(z80dma_device::write));
 }
 
@@ -743,6 +787,7 @@ INPUT_CHANGED_MEMBER(p8k_state::nmi_button)
 
 void p8k_state::machine_reset()
 {
+	baud_reset(0, 7);
 	if (m_cpu16)
 		board16_reset();
 
@@ -777,15 +822,24 @@ constexpr uint8_t SCR_SEG_USER   = 0x04;    // Segmented user space
 // flip-flop whose output is the SIO's transmit and receive clock (hardware
 // manual, "Teilerkette zur Baud-Raten Generierung").
 // 0-3: 16 bit board SIO0 A/B, SIO1 A/B; 4-7: 8 bit board SIO A/B, SIO1 A/B
-void p8k_state::baud_w(unsigned channel, int state)
+//
+// At 9600 baud a channel counts to zero 614400 times a second, and WEGA has up
+// to seven terminal channels open in multi-user mode.  Every zero count ends the
+// time slice of the CPUs, so clocking idle lines took most of the host CPU time.
+// A channel in counter mode without interrupt (the way the baud rates are set) is
+// therefore counted here instead of in the CTC, and the clock of the SIO channel
+// stops while nothing is sent or received.  It starts again with an access to the
+// SIO channel or a change of one of its inputs.  All other modes are left to the CTC.
+
+// enough for three characters of 12 bits with the x64 clock, two edges per clock
+constexpr uint16_t BAUD_IDLE_EDGES = 3 * 12 * 64 * 2;
+
+void p8k_state::baud_edge(unsigned channel)
 {
-	if (!state)
-		return;
+	m_baud[channel].ff = !m_baud[channel].ff;
+	int const level = m_baud[channel].ff ? 1 : 0;
 
-	m_baud_ff[channel] = !m_baud_ff[channel];
-	int const level = m_baud_ff[channel] ? 1 : 0;
-
-	z80sio_device &sio = (channel < 4) ? *m_sio[channel >> 1] : ((channel < 6) ? *m_sio8_0 : *m_sio8_1);
+	z80sio_device &sio = baud_sio(channel);
 	if (BIT(channel, 0))
 	{
 		sio.rxcb_w(level);
@@ -798,10 +852,226 @@ void p8k_state::baud_w(unsigned channel, int state)
 	}
 }
 
+// zero count output of the CTC, for the modes that are not handled here
+void p8k_state::baud_w(unsigned channel, int state)
+{
+	if (state && !m_baud[channel].fast)
+		baud_edge(channel);
+}
+
+TIMER_CALLBACK_MEMBER(p8k_state::baud_tick)
+{
+	baud_generator &baud = m_baud[param];
+	baud_edge(param);
+
+	if (!baud.rxd || baud.sync)
+		baud.idle = BAUD_IDLE_EDGES;
+	else if (--baud.idle == 0)
+	{
+		baud.active = false;
+		baud.timer->adjust(attotime::never, param);
+	}
+}
+
+void p8k_state::baud_wake(unsigned channel)
+{
+	baud_generator &baud = m_baud[channel];
+	if (!baud.fast)
+		return;
+
+	baud.idle = BAUD_IDLE_EDGES;
+	if (!baud.active)
+	{
+		attotime const period = attotime::from_ticks(baud.tconst, CLK_CTC.value());
+		baud.active = true;
+		baud.timer->adjust(period, channel, period);
+	}
+}
+
+void p8k_state::baud_rxd_w(unsigned channel, int state)
+{
+	m_baud[channel].rxd = bool(state);
+	baud_wake(channel);
+}
+
+void p8k_state::baud_run(unsigned channel)
+{
+	baud_generator &baud = m_baud[channel];
+	baud.fast = true;
+	baud.stopped = false;
+	baud.active = false;    // take over a new time constant
+	baud.start = machine().time().as_ticks(CLK_CTC.value());
+	baud_wake(channel);
+}
+
+void p8k_state::baud_stop(unsigned channel)
+{
+	baud_generator &baud = m_baud[channel];
+	baud.fast = false;
+	baud.active = false;
+	baud.timer->adjust(attotime::never, channel);
+}
+
+void p8k_state::baud_reset(unsigned first, unsigned last)
+{
+	for (unsigned i = first; i <= last; i++)
+	{
+		baud_stop(i);
+		m_baud[i].stopped = false;
+		m_baud[i].load = false;
+		m_baud[i].control = 0;
+		m_baud[i].tconst = 0x100;
+		m_baud[i].sio_reg = 0;
+		m_baud[i].sync = false;
+	}
+}
+
+z80ctc_device &p8k_state::baud_ctc(unsigned channel, unsigned &ctc_channel)
+{
+	if (channel == 3 || channel == 7)
+	{
+		ctc_channel = 0;
+		return (channel == 3) ? *m_ctc[1] : *m_ctc8[0];
+	}
+	ctc_channel = channel & 3;
+	return (channel < 4) ? *m_ctc[0] : *m_ctc8[1];
+}
+
+uint8_t p8k_state::baud_count(unsigned channel) const
+{
+	baud_generator const &baud = m_baud[channel];
+	uint64_t const ticks = machine().time().as_ticks(CLK_CTC.value()) - baud.start;
+	return uint8_t(baud.tconst - (ticks % baud.tconst));
+}
+
+uint8_t p8k_state::baud_ctc_r(unsigned channel)
+{
+	if (m_baud[channel].fast)
+		return baud_count(channel);
+	if (m_baud[channel].stopped)
+		return m_baud[channel].down;
+
+	unsigned ctc_channel;
+	z80ctc_device &ctc = baud_ctc(channel, ctc_channel);
+	return ctc.read(ctc_channel);
+}
+
+void p8k_state::baud_ctc_w(unsigned channel, uint8_t data)
+{
+	baud_generator &baud = m_baud[channel];
+	unsigned ctc_channel;
+	z80ctc_device &ctc = baud_ctc(channel, ctc_channel);
+	// the channel clock is only needed (and only costs time) when the CTC does the counting
+	device_t &ctc_clock = *ctc.subdevice(util::string_format("ch%u", ctc_channel));
+
+	if (baud.load)
+	{
+		// time constant: bit 7 = interrupt, bit 6 = counter mode
+		baud.load = false;
+		baud.tconst = data ? data : 0x100;
+		bool const fast = (baud.control & 0xc0) == 0x40;
+		baud_stop(channel);
+		baud.stopped = false;
+		ctc_clock.set_unscaled_clock(fast ? 0 : CLK_CTC.value());
+		ctc.write(ctc_channel, data);
+		if (fast)
+			baud_run(channel);
+	}
+	else if (BIT(data, 0))
+	{
+		// control word: bit 2 = time constant follows, bit 1 = reset
+		baud.control = data;
+		baud.load = BIT(data, 2);
+		if (BIT(data, 1))
+		{
+			if (baud.fast)
+			{
+				// the CTCs of the 8 bit board reload the stopped counter (set_reload_on_reset)
+				baud.down = (channel < 4) ? baud_count(channel) : uint8_t(baud.tconst);
+				baud.stopped = true;
+				baud_stop(channel);
+			}
+			ctc.write(ctc_channel, data);
+		}
+		else if (baud.fast && !baud.load && (data & 0xc0) != 0x40)
+		{
+			// the mode changes while the channel counts: hand it over to the CTC
+			baud_stop(channel);
+			ctc_clock.set_unscaled_clock(CLK_CTC.value());
+			ctc.write(ctc_channel, data | 0x04);
+			ctc.write(ctc_channel, uint8_t(baud.tconst));
+		}
+		else
+			ctc.write(ctc_channel, data);
+	}
+	else
+		ctc.write(ctc_channel, data);   // interrupt vector
+}
+
+uint8_t p8k_state::sio_r(unsigned channel, bool control)
+{
+	z80sio_device &sio = baud_sio(channel);
+	if (control)
+	{
+		if (!machine().side_effects_disabled())
+			m_baud[channel].sio_reg = 0;
+		return BIT(channel, 0) ? sio.cb_r() : sio.ca_r();
+	}
+	return BIT(channel, 0) ? sio.db_r() : sio.da_r();
+}
+
+void p8k_state::sio_w(unsigned channel, bool control, uint8_t data)
+{
+	baud_generator &baud = m_baud[channel];
+	z80sio_device &sio = baud_sio(channel);
+	if (control)
+	{
+		// WR4 bits 2-3 = 0 select the synchronous modes
+		if (baud.sio_reg == 4)
+			baud.sync = !(data & 0x0c);
+		if (baud.sio_reg == 0)
+		{
+			baud.sio_reg = data & 0x07;
+			if ((data & 0x38) == 0x18)  // channel reset
+			{
+				baud.sio_reg = 0;
+				baud.sync = false;
+			}
+		}
+		else
+			baud.sio_reg = 0;
+
+		if (BIT(channel, 0))
+			sio.cb_w(data);
+		else
+			sio.ca_w(data);
+	}
+	else if (BIT(channel, 0))
+		sio.db_w(data);
+	else
+		sio.da_w(data);
+
+	baud_wake(channel);
+}
+
 void p8k_state::machine_start()
 {
 	install_memory8();
-	save_item(NAME(m_baud_ff));
+	for (int i = 0; i < 8; i++)
+		m_baud[i].timer = timer_alloc(FUNC(p8k_state::baud_tick), this);
+	save_item(STRUCT_MEMBER(m_baud, start));
+	save_item(STRUCT_MEMBER(m_baud, tconst));
+	save_item(STRUCT_MEMBER(m_baud, idle));
+	save_item(STRUCT_MEMBER(m_baud, control));
+	save_item(STRUCT_MEMBER(m_baud, down));
+	save_item(STRUCT_MEMBER(m_baud, sio_reg));
+	save_item(STRUCT_MEMBER(m_baud, load));
+	save_item(STRUCT_MEMBER(m_baud, fast));
+	save_item(STRUCT_MEMBER(m_baud, stopped));
+	save_item(STRUCT_MEMBER(m_baud, active));
+	save_item(STRUCT_MEMBER(m_baud, rxd));
+	save_item(STRUCT_MEMBER(m_baud, sync));
+	save_item(STRUCT_MEMBER(m_baud, ff));
 	save_item(NAME(m_dma_int));
 	save_item(NAME(m_fdc_tc));
 
@@ -924,6 +1194,7 @@ void p8k_state::soft_reset_w(uint8_t dummy)
 		m_ctc[1]->reset();
 		m_sio[0]->reset();
 		m_sio[1]->reset();
+		baud_reset(0, 3);
 		m_u_pio0->reset();
 		m_u_pio1->reset();
 		m_u_pio2->reset();
@@ -1493,13 +1764,12 @@ void p8k_state::pio2_w(offs_t offset, uint8_t data)
 void p8k_state::addrmap_io(address_map &map)
 {
 	map(0x0fef0, 0x0fefe + 1).rw(m_u130, FUNC(p8k_u130_device::read), FUNC(p8k_u130_device::write)).umask16(0x00ff);   // U130 clock module
-	map(0x0ff80, 0x0ff87).rw(m_sio[0], FUNC(z80sio_device::cd_ba_r), FUNC(z80sio_device::cd_ba_w)).umask16(0x00ff);
-	map(0x0ff88, 0x0ff8f).rw(m_sio[1], FUNC(z80sio_device::cd_ba_r), FUNC(z80sio_device::cd_ba_w)).umask16(0x00ff);
+	map(0x0ff80, 0x0ff8f).rw(FUNC(p8k_state::sio16_r), FUNC(p8k_state::sio16_w)).umask16(0x00ff);
 	map(0x0ff90, 0x0ff97).rw(FUNC(p8k_state::u_pio0_r), FUNC(p8k_state::u_pio0_w)).umask16(0x00ff);
 	map(0x0ff98, 0x0ff9f).rw(m_u_pio1, FUNC(z80pio_device::read), FUNC(z80pio_device::write)).umask16(0x00ff);
 	map(0x0ffa0, 0x0ffa7).rw(FUNC(p8k_state::pio2_r), FUNC(p8k_state::pio2_w)).umask16(0x00ff);
-	map(0x0ffa8, 0x0ffaf).rw(m_ctc[0], FUNC(z80ctc_device::read), FUNC(z80ctc_device::write)).umask16(0x00ff);
-	map(0x0ffb0, 0x0ffb7).rw(m_ctc[1], FUNC(z80ctc_device::read), FUNC(z80ctc_device::write)).umask16(0x00ff);
+	map(0x0ffa8, 0x0ffaf).rw(FUNC(p8k_state::ctc16_0_r), FUNC(p8k_state::ctc16_0_w)).umask16(0x00ff);
+	map(0x0ffb0, 0x0ffb7).rw(FUNC(p8k_state::ctc16_1_r), FUNC(p8k_state::ctc16_1_w)).umask16(0x00ff);
 	map(0x0ffb8, 0x0ffb9).w(FUNC(p8k_state::run_led_off_w)).umask16(0x00ff);   // LEDAUS: RUN lamp off
 	map(0x0ffc0, 0x0ffc1).rw(FUNC(p8k_state::reg_scr_r), FUNC(p8k_state::reg_scr_w)).umask16(0x00ff);
 	map(0x0ffc8, 0x0ffc9).rw(FUNC(p8k_state::reg_sbr_r), FUNC(p8k_state::reg_sbr_w)).umask16(0x00ff);
@@ -1628,13 +1898,18 @@ void p8k_state::p8k(machine_config &config)
 
 	rs232_port_device &tty0(RS232_PORT(config, "tty0", default_rs232_devices, nullptr));
 	tty0.rxd_handler().set(m_sio8_0, FUNC(z80sio_device::rxa_w));
+	tty0.rxd_handler().append([this] (int state) { baud_rxd_w(4, state); });
 	tty0.cts_handler().set(m_sio8_0, FUNC(z80sio_device::ctsa_w));
+	tty0.cts_handler().append([this] (int state) { baud_wake(4); });
 	tty0.dcd_handler().set(m_sio8_0, FUNC(z80sio_device::dcda_w));
+	tty0.dcd_handler().append([this] (int state) { baud_wake(4); });
 
 	// tty1 is the system console
 	rs232_port_device &rs232(RS232_PORT(config, "rs232", p8k_console_devices, "adm31"));
 	rs232.rxd_handler().set(m_sio8_0, FUNC(z80sio_device::rxb_w));
+	rs232.rxd_handler().append([this] (int state) { baud_rxd_w(5, state); });
 	rs232.cts_handler().set(m_sio8_0, FUNC(z80sio_device::ctsb_w));
+	rs232.cts_handler().append([this] (int state) { baud_wake(5); });
 
 
 	z80sio_device &sio(Z80SIO(config, m_sio8_0, 16_MHz_XTAL / 4));
@@ -1648,12 +1923,18 @@ void p8k_state::p8k(machine_config &config)
 
 	rs232_port_device &tty2(RS232_PORT(config, "tty2", default_rs232_devices, nullptr));
 	tty2.rxd_handler().set(m_sio8_1, FUNC(z80sio_device::rxa_w));
+	tty2.rxd_handler().append([this] (int state) { baud_rxd_w(6, state); });
 	tty2.cts_handler().set(m_sio8_1, FUNC(z80sio_device::ctsa_w));
+	tty2.cts_handler().append([this] (int state) { baud_wake(6); });
 	tty2.dcd_handler().set(m_sio8_1, FUNC(z80sio_device::dcda_w));
+	tty2.dcd_handler().append([this] (int state) { baud_wake(6); });
 	rs232_port_device &tty3(RS232_PORT(config, "tty3", default_rs232_devices, nullptr));
 	tty3.rxd_handler().set(m_sio8_1, FUNC(z80sio_device::rxb_w));
+	tty3.rxd_handler().append([this] (int state) { baud_rxd_w(7, state); });
 	tty3.cts_handler().set(m_sio8_1, FUNC(z80sio_device::ctsb_w));
+	tty3.cts_handler().append([this] (int state) { baud_wake(7); });
 	tty3.dcd_handler().set(m_sio8_1, FUNC(z80sio_device::dcdb_w));
+	tty3.dcd_handler().append([this] (int state) { baud_wake(7); });
 
 
 	z80sio_device &sio1(Z80SIO(config, m_sio8_1, 16_MHz_XTAL / 4));
@@ -1745,19 +2026,23 @@ void p8k_state::p8k_16(machine_config &config)
 	// Real-time (line) clock: CTC 1 channels 2 & 3 are cascaded and run in
 	// COUNTER mode, counting the oscillator fed to the CTC trigger input.
 	// WEGA programs ch2 /256 and ch3 /80 (event.s) -> a 60 Hz jiffy interrupt.
-	// Feed ch2 only through trg2: configuring both its internal clock and this
-	// external trigger would count the oscillator twice.
-	clock_device &rtc_clk(CLOCK(config, "rtc_clk", CLK_CTC));
-	rtc_clk.signal_handler().set(m_ctc[1], FUNC(z80ctc_device::trg2));
+	// The CTC derives the zero count from the clock rate.  Do not clock trg2 edge
+	// by edge instead: 2.5 million timer events per second cost most of the speed.
+	m_ctc[1]->set_clk<2>(CLK_CTC);
 
 	rs232_port_device &tty5(RS232_PORT(config, "u_rs232", default_rs232_devices, nullptr));
 	tty5.rxd_handler().set(m_sio[0], FUNC(z80sio_device::rxb_w));
+	tty5.rxd_handler().append([this] (int state) { baud_rxd_w(1, state); });
 	tty5.cts_handler().set(m_sio[0], FUNC(z80sio_device::ctsb_w));
+	tty5.cts_handler().append([this] (int state) { baud_wake(1); });
 
 	rs232_port_device &tty4(RS232_PORT(config, "tty4", default_rs232_devices, nullptr));
 	tty4.rxd_handler().set(m_sio[0], FUNC(z80sio_device::rxa_w));
+	tty4.rxd_handler().append([this] (int state) { baud_rxd_w(0, state); });
 	tty4.cts_handler().set(m_sio[0], FUNC(z80sio_device::ctsa_w));
+	tty4.cts_handler().append([this] (int state) { baud_wake(0); });
 	tty4.dcd_handler().set(m_sio[0], FUNC(z80sio_device::dcda_w));
+	tty4.dcd_handler().append([this] (int state) { baud_wake(0); });
 
 	Z80SIO(config, m_sio[0], CLK_CPU);
 	m_sio[0]->out_txda_callback().set(tty4, FUNC(rs232_port_device::write_txd));
@@ -1770,12 +2055,18 @@ void p8k_state::p8k_16(machine_config &config)
 
 	rs232_port_device &tty6(RS232_PORT(config, "tty6", default_rs232_devices, nullptr));
 	tty6.rxd_handler().set(m_sio[1], FUNC(z80sio_device::rxa_w));
+	tty6.rxd_handler().append([this] (int state) { baud_rxd_w(2, state); });
 	tty6.cts_handler().set(m_sio[1], FUNC(z80sio_device::ctsa_w));
+	tty6.cts_handler().append([this] (int state) { baud_wake(2); });
 	tty6.dcd_handler().set(m_sio[1], FUNC(z80sio_device::dcda_w));
+	tty6.dcd_handler().append([this] (int state) { baud_wake(2); });
 	rs232_port_device &tty7(RS232_PORT(config, "tty7", default_rs232_devices, nullptr));
 	tty7.rxd_handler().set(m_sio[1], FUNC(z80sio_device::rxb_w));
+	tty7.rxd_handler().append([this] (int state) { baud_rxd_w(3, state); });
 	tty7.cts_handler().set(m_sio[1], FUNC(z80sio_device::ctsb_w));
+	tty7.cts_handler().append([this] (int state) { baud_wake(3); });
 	tty7.dcd_handler().set(m_sio[1], FUNC(z80sio_device::dcdb_w));
+	tty7.dcd_handler().append([this] (int state) { baud_wake(3); });
 
 	// tty5 (SIO0 B) is the terminal of the 16 bit monitor when the 8 bit part is inactive
 	Z80SIO(config, m_sio[1], CLK_CPU);
