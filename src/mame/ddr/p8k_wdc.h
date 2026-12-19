@@ -18,8 +18,6 @@ DECLARE_DEVICE_TYPE(P8K_WDC, p8k_wdc_device)
 
 /***************************************************************************
 
-    P8000 WDC (Winchester disk controller), software emulation
-
     The real WDC is a separate Z80 board that talks to PIO2 of the 16-bit
     board.  Only the protocol visible on that interface is emulated here:
 
@@ -101,7 +99,6 @@ private:
 	enum { ST_IDLE = 0, ST_GCMD = 1, ST_RDATA = 2, ST_WDATA = 3, ST_ERROR = 7 };
 	enum { PH_CMD, PH_BUSY, PH_RX, PH_TX, PH_HELD };
 	enum { TM_EXEC, TM_ENTER_CMD, TM_ERROR, TM_RX_DONE };
-	enum { RX_NONE, RX_WR_BLOCK, RX_WR_SECTOR, RX_WR_WDC_RAM, RX_WR_PARTAB, RX_WR_BTTAB };
 
 	static constexpr unsigned BLOCKLEN = 512;
 	static constexpr unsigned BUFSIZE = 4096;
@@ -116,33 +113,34 @@ private:
 	void set_status(uint8_t status) { m_status = status; m_status_cb(status_r()); }
 	void begin_busy(int tm, const attotime &delay);
 	void start_tx(unsigned len);
-	void start_rx(unsigned len, int cont);
+	void start_rx(unsigned len);
+	void done() { begin_busy(TM_ENTER_CMD, attotime::from_usec(100)); }
 	void fail(uint8_t code);
 	void execute();
 	void rx_done();
 
 	// disk and parameter table
 	unsigned num_drives() const { return (m_hdd->exists() && m_hdd->get_info().sectorbytes == BLOCKLEN) ? 1 : 0; }
-	bool read_sector(uint32_t lba, uint8_t *buf);
-	bool write_sector(uint32_t lba, const uint8_t *buf);
+	bool read_sector(uint32_t lba, uint8_t *buf) { return num_drives() && m_hdd->read(lba, buf); }
+	bool write_sector(uint32_t lba, const uint8_t *buf) { return num_drives() && m_hdd->write(lba, buf); }
 	bool read_blocks(uint32_t lba, unsigned count, bool skip_bad = false);
 	bool write_blocks(uint32_t lba, unsigned count, bool skip_bad = false);
 	uint8_t hdd_sectors() const { return m_par[18 + POS_PAR_WDC_PAR]; }
 	uint8_t hdd_heads() const { return m_par[17 + POS_PAR_WDC_PAR]; }
 	uint16_t hdd_cylinders() const { return (m_par[16 + POS_PAR_WDC_PAR] << 8) | m_par[15 + POS_PAR_WDC_PAR]; }
-	uint32_t sector2block(uint16_t cyl, uint8_t head, uint8_t sector) const;
+	// track and sector or block number in the command
+	uint16_t cmd_cyl() const { return m_cmd[2] | (m_cmd[3] << 8); }
+	uint32_t cmd_sector() const { return (uint32_t(cmd_cyl()) * hdd_heads() + m_cmd[4]) * hdd_sectors() + m_cmd[5] - 1; }
+	uint32_t cmd_block() const { return cmd_cyl() | (uint32_t(m_cmd[4]) << 16) | (uint32_t(m_cmd[5]) << 24); }
 	unsigned btt_tracks(uint32_t *tracks) const;
-	bool is_bad_track(uint16_t cyl, uint8_t head) const;
 	void clear_btt();
 	bool btt_valid() const;
 	uint32_t skip_bad_tracks(uint32_t lba) const;
 	uint32_t p8kblock2block(uint32_t block) const { return block + uint32_t(hdd_heads()) * hdd_sectors(); }
 	uint8_t validate_block(uint32_t block) const;
-	uint8_t validate_cylhead(uint16_t cyl, uint8_t head, uint32_t block) const;
+	uint8_t validate_sector() const;
 	uint8_t add_btt_entry(uint16_t cyl, uint8_t head);
 	void set_disk_valid();
-	void set_disk_invalid();
-	void set_no_disk();
 	void init_disk();
 
 	required_device<harddisk_image_device> m_hdd;
@@ -163,7 +161,6 @@ private:
 	std::unique_ptr<uint8_t []> m_buf;
 	unsigned m_len = 0;
 	unsigned m_pos = 0;
-	int m_rx_cont = RX_NONE;
 	uint8_t m_err_code = 0;
 
 	// controller state

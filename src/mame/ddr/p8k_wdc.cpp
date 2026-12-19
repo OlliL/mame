@@ -37,7 +37,6 @@ void p8k_wdc_device::device_start()
 	save_item(NAME(m_cmd_idx));
 	save_item(NAME(m_len));
 	save_item(NAME(m_pos));
-	save_item(NAME(m_rx_cont));
 	save_item(NAME(m_err_code));
 	save_item(NAME(m_par));
 	save_item(NAME(m_disk_valid));
@@ -65,7 +64,6 @@ void p8k_wdc_device::wdc_reset()
 	m_te = false;
 	m_tr = false;
 	m_dummy_pending = false;
-	m_rx_cont = RX_NONE;
 	m_btt_cleared = false;
 	init_disk();
 	m_initialized = true;
@@ -113,9 +111,8 @@ void p8k_wdc_device::start_tx(unsigned len)
 	set_status(ST_WDATA);
 }
 
-void p8k_wdc_device::start_rx(unsigned len, int cont)
+void p8k_wdc_device::start_rx(unsigned len)
 {
-	m_rx_cont = cont;
 	m_len = len;
 	m_pos = 0;
 	if (len == 0)
@@ -210,16 +207,6 @@ void p8k_wdc_device::data_w(uint8_t data)
 //  disk access and parameter table
 //-------------------------------------------------
 
-bool p8k_wdc_device::read_sector(uint32_t lba, uint8_t *buf)
-{
-	return num_drives() && m_hdd->read(lba, buf);
-}
-
-bool p8k_wdc_device::write_sector(uint32_t lba, const uint8_t *buf)
-{
-	return num_drives() && m_hdd->write(lba, buf);
-}
-
 // With "skip_bad" set, the tracks of the bad track table do not count: every block is
 // mapped on its own, so a transfer can go across bad tracks.
 bool p8k_wdc_device::read_blocks(uint32_t lba, unsigned count, bool skip_bad)
@@ -236,11 +223,6 @@ bool p8k_wdc_device::write_blocks(uint32_t lba, unsigned count, bool skip_bad)
 		if (!write_sector(skip_bad ? skip_bad_tracks(lba + i) : lba + i, &m_buf[i * BLOCKLEN]))
 			return false;
 	return true;
-}
-
-uint32_t p8k_wdc_device::sector2block(uint16_t cyl, uint8_t head, uint8_t sector) const
-{
-	return uint32_t(cyl) * hdd_heads() * hdd_sectors() + uint32_t(head) * hdd_sectors() + (sector - 1);
 }
 
 // Bad track table (BTT): byte count (16 bit, 3 per entry), then the entries (cylinder
@@ -264,14 +246,6 @@ unsigned p8k_wdc_device::btt_tracks(uint32_t *tracks) const
 
 	std::sort(tracks, tracks + count);
 	return std::unique(tracks, tracks + count) - tracks;
-}
-
-bool p8k_wdc_device::is_bad_track(uint16_t cyl, uint8_t head) const
-{
-	uint32_t tracks[40];
-	const unsigned count = btt_tracks(tracks);
-	const uint32_t track = uint32_t(cyl) * hdd_heads() + head;
-	return std::find(tracks, tracks + count, track) != tracks + count;
 }
 
 void p8k_wdc_device::clear_btt()
@@ -336,11 +310,10 @@ uint8_t p8k_wdc_device::validate_block(uint32_t block) const
 	return (block + uint32_t(hdd_heads()) * hdd_sectors() > usable) ? ERR_PAR_BLOCK_TO_HIGH : 0;
 }
 
-uint8_t p8k_wdc_device::validate_cylhead(uint16_t cyl, uint8_t head, uint32_t block) const
+uint8_t p8k_wdc_device::validate_sector() const
 {
-	if (m_disk_valid && (cyl > hdd_cylinders() || head > hdd_heads()))
-		return ERR_PAR_BLOCK_TO_HIGH;
-	return (m_disk_valid && block > m_blocks) ? ERR_PAR_BLOCK_TO_HIGH : 0;
+	bool const bad = cmd_cyl() > hdd_cylinders() || m_cmd[4] > hdd_heads() || cmd_sector() > m_blocks;
+	return (m_disk_valid && bad) ? ERR_PAR_BLOCK_TO_HIGH : 0;
 }
 
 // The firmware enters a bad track in sorted order; a track which is there already is
@@ -400,18 +373,6 @@ static constexpr uint8_t wdc_par_no_disk[128] =
 	0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81
 };
 
-void p8k_wdc_device::set_disk_invalid()
-{
-	m_disk_valid = false;
-	std::copy_n(wdc_par_unformatted, 128, m_par);
-}
-
-void p8k_wdc_device::set_no_disk()
-{
-	m_disk_valid = false;
-	std::copy_n(wdc_par_no_disk, 128, m_par);
-}
-
 void p8k_wdc_device::set_disk_valid()
 {
 	m_blocks = uint32_t(hdd_sectors()) * hdd_heads() * hdd_cylinders();
@@ -440,17 +401,12 @@ void p8k_wdc_device::init_disk()
 	m_disk_valid = true;
 	m_blocks = 0;
 
-	if (!num_drives())
-	{
-		set_no_disk();
-		return;
-	}
-
 	// the parameter table lives in sector 0 of the drive
 	uint8_t sector[BLOCKLEN];
 	if (!read_sector(0, sector))
 	{
-		set_no_disk();
+		m_disk_valid = false;
+		std::copy_n(wdc_par_no_disk, 128, m_par);
 		return;
 	}
 
@@ -464,7 +420,8 @@ void p8k_wdc_device::init_disk()
 	else
 	{
 		// disk found but not initialised: the host has to run sa.format
-		set_disk_invalid();
+		m_disk_valid = false;
+		std::copy_n(wdc_par_unformatted, 128, m_par);
 	}
 }
 
@@ -529,30 +486,48 @@ void p8k_wdc_device::execute()
 		return;
 	}
 
-	const uint32_t p8kblock = uint32_t(m_cmd[2]) | (uint32_t(m_cmd[3]) << 8) | (uint32_t(m_cmd[4]) << 16) | (uint32_t(m_cmd[5]) << 24);
-	const uint16_t cyl = m_cmd[2] | (m_cmd[3] << 8);
-	uint8_t err;
+	// commands that name a cylinder, head and sector; there is no cylinder 0 formatting for CMD_FMTBTT_TRACK
+	if (cmd == CMD_FMTBTT_TRACK && cmd_cyl() == 0)
+	{
+		done();
+		return;
+	}
+	if (cmd == CMD_FMTRD_TRACK || cmd == CMD_FMTBTT_TRACK || cmd == CMD_VER_TRACK || (block_cmd && cmd != CMD_RD_BLOCK && cmd != CMD_WR_BLOCK))
+	{
+		if (uint8_t const err = validate_sector())
+		{
+			fail(err);
+			return;
+		}
+	}
 
+	bool ok = true;
 	switch (cmd)
 	{
 	case CMD_WR_BLOCK:
-		start_rx(count, RX_WR_BLOCK);
+	case CMD_WR_SECTOR:
+	case CMD_WR_SECTOR_BTT:
+	case CMD_WR_WDC_RAM:
+	case CMD_WR_PARTAB:
+	case CMD_WR_BTTAB:
+		start_rx(count);    // continues in rx_done()
 		break;
 
 	case CMD_RD_BLOCK:
-		{
-			err = validate_block(p8kblock);
-			if (err)
-				fail(err);
-			else if (!read_blocks(p8kblock2block(p8kblock), count / BLOCKLEN, true))
-				fail(ERR_STANDARD);
-			else
-				start_tx(count);
-		}
+		if (uint8_t const err = validate_block(cmd_block()))
+			fail(err);
+		else if (!read_blocks(p8kblock2block(cmd_block()), count / BLOCKLEN, true))
+			fail(ERR_STANDARD);
+		else
+			start_tx(count);
 		break;
 
-	case CMD_WR_WDC_RAM:
-		start_rx(count, RX_WR_WDC_RAM);
+	case CMD_RD_SECTOR:
+	case CMD_RD_SECTOR_BTT:
+		if (!read_blocks(cmd_sector(), count / BLOCKLEN, cmd == CMD_RD_SECTOR_BTT))
+			fail(ERR_STANDARD);
+		else
+			start_tx(count);
 		break;
 
 	case CMD_RD_WDC_RAM:
@@ -560,25 +535,13 @@ void p8k_wdc_device::execute()
 			const unsigned addr = ((m_cmd[2] << 8) | m_cmd[1]) - 0x2000;
 			for (unsigned i = 0; i < count; i++)
 				m_buf[i] = m_ram[(addr + i) % RAMSIZE];
-			m_initialized = false;
 			start_tx(count);
 		}
 		break;
 
 	case CMD_RD_PARTAB:
-		for (unsigned i = 0; i < count && i < BLOCKLEN; i++)
-			m_buf[i] = m_par[i];
+		std::copy_n(m_par, std::min(count, BLOCKLEN), m_buf.get());
 		start_tx(count);
-		break;
-
-	case CMD_WR_PARTAB:
-		start_rx(count, RX_WR_PARTAB);
-		break;
-
-	case CMD_DL_BTTAB:
-		clear_btt();
-		m_btt_cleared = true;
-		begin_busy(TM_ENTER_CMD, attotime::from_usec(100));
 		break;
 
 	case CMD_RD_BTTAB:
@@ -587,118 +550,54 @@ void p8k_wdc_device::execute()
 		start_tx(count);
 		break;
 
-	case CMD_WR_BTTAB:
-		start_rx(count, RX_WR_BTTAB);
+	case CMD_RD_WDCERR:
+		std::fill_n(m_buf.get(), count, 0x00);
+		start_tx(count);
+		break;
+
+	case CMD_DL_BTTAB:
+		clear_btt();
+		m_btt_cleared = true;
+		done();
 		break;
 
 	case CMD_FMTRD_TRACK:
 	case CMD_FMTBTT_TRACK:
-		// no cylinder 0 formatting for CMD_FMTBTT_TRACK
-		if (cmd == CMD_FMTBTT_TRACK && cyl == 0)
 		{
-			begin_busy(TM_ENTER_CMD, attotime::from_usec(100));
-			break;
-		}
-		{
-			uint32_t block = sector2block(cyl, m_cmd[4], m_cmd[5]);
-			err = validate_cylhead(cyl, m_cmd[4], block);
-			if (err)
-			{
-				fail(err);
-				break;
-			}
-
-			uint8_t zero[BLOCKLEN] = { };
-			bool ok = true;
+			uint8_t const zero[BLOCKLEN] = { };
 			for (unsigned i = 0; i < hdd_sectors() && ok; i++)
-				ok = write_sector(block++, zero);
-
-			if (ok)
-			{
-				begin_busy(TM_ENTER_CMD, attotime::from_usec(100));
-			}
-			else if (cmd == CMD_FMTRD_TRACK)
-			{
-				fail(ERR_STANDARD);
-			}
-			else
-			{
-				err = add_btt_entry(cyl, m_cmd[4]);
-				if (err)
-				{
-					fail(err);
-				}
-				else
-				{
-					m_buf[0] = m_cmd[2];
-					m_buf[1] = m_cmd[3];
-					m_buf[2] = m_cmd[4];
-					start_tx(3);
-				}
-			}
+				ok = write_sector(cmd_sector() + i, zero);
 		}
+		if (ok)
+			done();
+		else if (cmd == CMD_FMTRD_TRACK)
+			fail(ERR_STANDARD);
+		else if (uint8_t const err = add_btt_entry(cmd_cyl(), m_cmd[4]))
+			fail(err);
+		else
+		{
+			std::copy_n(&m_cmd[2], 3, m_buf.get());
+			start_tx(3);
+		}
+		break;
+
+	case CMD_VER_TRACK:
+		for (unsigned i = 0; i < hdd_sectors() && ok; i++)
+			ok = read_sector(cmd_sector() + i, m_buf.get());
+		if (ok)
+			done();
+		else
+			fail(ERR_STANDARD);
 		break;
 
 	case CMD_ST_PARBTT:
 		set_disk_valid();
 		if (!btt_valid())
 			clear_btt();   // a bad table is replaced by an empty one, as the firmware does
-		if (!write_sector(0, m_par))
-			fail(ERR_STANDARD);
+		if (write_sector(0, m_par))
+			done();
 		else
-			begin_busy(TM_ENTER_CMD, attotime::from_usec(100));
-		break;
-
-	case CMD_RD_WDCERR:
-		std::fill_n(m_buf.get(), count, 0x00);
-		start_tx(count);
-		break;
-
-	case CMD_VER_TRACK:
-		{
-			uint32_t block = sector2block(cyl, m_cmd[4], m_cmd[5]);
-			err = validate_cylhead(cyl, m_cmd[4], block);
-			if (err)
-			{
-				fail(err);
-				break;
-			}
-
-			bool ok = true;
-			for (unsigned i = 0; i < hdd_sectors() && ok; i++)
-				ok = read_sector(block++, m_buf.get());
-
-			if (ok)
-				begin_busy(TM_ENTER_CMD, attotime::from_usec(100));
-			else
-				fail(ERR_STANDARD);
-		}
-		break;
-
-	case CMD_RD_SECTOR:
-	case CMD_RD_SECTOR_BTT:
-		{
-			const uint32_t block = sector2block(cyl, m_cmd[4], m_cmd[5]);
-			err = validate_cylhead(cyl, m_cmd[4], block);
-			if (err)
-				fail(err);
-			else if (!read_blocks(block, count / BLOCKLEN, cmd == CMD_RD_SECTOR_BTT))
-				fail(ERR_STANDARD);
-			else
-				start_tx(count);
-		}
-		break;
-
-	case CMD_WR_SECTOR:
-	case CMD_WR_SECTOR_BTT:
-		{
-			const uint32_t block = sector2block(cyl, m_cmd[4], m_cmd[5]);
-			err = validate_cylhead(cyl, m_cmd[4], block);
-			if (err)
-				fail(err);
-			else
-				start_rx(count, RX_WR_SECTOR);
-		}
+			fail(ERR_STANDARD);
 		break;
 
 	default:
@@ -713,31 +612,25 @@ void p8k_wdc_device::execute()
 void p8k_wdc_device::rx_done()
 {
 	const unsigned count = m_len;
-	const uint32_t p8kblock = uint32_t(m_cmd[2]) | (uint32_t(m_cmd[3]) << 8) | (uint32_t(m_cmd[4]) << 16) | (uint32_t(m_cmd[5]) << 24);
-	const uint16_t cyl = m_cmd[2] | (m_cmd[3] << 8);
-	const int cont = m_rx_cont;
-	m_rx_cont = RX_NONE;
 	bool ok = true;
 
-	switch (cont)
+	switch (m_cmd[0])
 	{
-	case RX_WR_BLOCK:
+	case CMD_WR_BLOCK:
+		if (uint8_t const err = validate_block(cmd_block()))
 		{
-			const uint8_t err = validate_block(p8kblock);
-			if (err)
-			{
-				fail(err);
-				return;
-			}
-			ok = write_blocks(p8kblock2block(p8kblock), count / BLOCKLEN, true);
+			fail(err);
+			return;
 		}
+		ok = write_blocks(p8kblock2block(cmd_block()), count / BLOCKLEN, true);
 		break;
 
-	case RX_WR_SECTOR:
-		ok = write_blocks(sector2block(cyl, m_cmd[4], m_cmd[5]), count / BLOCKLEN, m_cmd[0] == CMD_WR_SECTOR_BTT);
+	case CMD_WR_SECTOR:
+	case CMD_WR_SECTOR_BTT:
+		ok = write_blocks(cmd_sector(), count / BLOCKLEN, m_cmd[0] == CMD_WR_SECTOR_BTT);
 		break;
 
-	case RX_WR_WDC_RAM:
+	case CMD_WR_WDC_RAM:
 		{
 			const unsigned addr = ((m_cmd[2] << 8) | m_cmd[1]) - 0x2000;
 			for (unsigned i = 0; i < count; i++)
@@ -745,17 +638,12 @@ void p8k_wdc_device::rx_done()
 		}
 		break;
 
-	case RX_WR_PARTAB:
-		for (unsigned i = 0; i < count && (i + POS_PAR_WDC_PAR) < BLOCKLEN; i++)
-			m_par[i + POS_PAR_WDC_PAR] = m_buf[i];
+	case CMD_WR_PARTAB:
+		std::copy_n(m_buf.get(), std::min(count, BLOCKLEN - POS_PAR_WDC_PAR), &m_par[POS_PAR_WDC_PAR]);
 		break;
 
-	case RX_WR_BTTAB:
-		for (unsigned i = 0; i < count && (i + POS_PAR_WDC_BTT) < BLOCKLEN; i++)
-			m_par[i + POS_PAR_WDC_BTT] = m_buf[i];
-		break;
-
-	default:
+	case CMD_WR_BTTAB:
+		std::copy_n(m_buf.get(), std::min(count, BLOCKLEN - POS_PAR_WDC_BTT), &m_par[POS_PAR_WDC_BTT]);
 		break;
 	}
 
