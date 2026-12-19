@@ -486,10 +486,12 @@ void p8k_terminal_device::drq_w(int state)
 	m_drq = bool(state);
 	if (m_drq)
 	{
-		// every request is also an interrupt of the Z8 (P31)
-		m_mcu->pulse_input_line(INPUT_LINE_IRQ2, m_mcu->minimum_quantum_time());
+		// every request is also an interrupt of the Z8 (P31); the firmware masks it during
+		// the DMA and clears it before it ends the DMA, so only the first one of a row counts
 		if (m_dma_enable)
 			dma_service();
+		else
+			m_mcu->pulse_input_line(INPUT_LINE_IRQ2, m_mcu->minimum_quantum_time());
 	}
 }
 
