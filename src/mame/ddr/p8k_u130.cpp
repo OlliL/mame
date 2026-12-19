@@ -73,6 +73,8 @@
 #include "emu.h"
 #include "p8k_u130.h"
 
+#include "coreutil.h"
+
 #include <algorithm>
 
 
@@ -89,13 +91,6 @@ int64_t days_from_civil(int64_t y, unsigned m, unsigned d)
 	unsigned const doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
 	unsigned const doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
 	return era * 146097 + int64_t(doe) - 719468;
-}
-
-int days_in_month(int64_t year, int month) // month 1-12
-{
-	static constexpr int days[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-	bool const leap = ((year % 4) == 0 && (year % 100) != 0) || (year % 400) == 0;
-	return days[month - 1] + ((month == 2 && leap) ? 1 : 0);
 }
 
 } // anonymous namespace
@@ -292,7 +287,7 @@ void p8k_u130_device::write(offs_t offset, uint8_t data)
 				int64_t const tod = ((cur % 86400) + 86400) % 86400;
 				int const month = std::clamp(int(m_v[0]), 1, 12);
 				int64_t const year = (int64_t(t.year) / 100) * 100 + m_v[3] * 10 + m_v[4];
-				int const day = std::clamp(m_v[1] * 10 + m_v[2], 1, days_in_month(year, month));
+				int const day = std::clamp(m_v[1] * 10 + m_v[2], 1, gregorian_days_in_month(month, year));
 				m_offset = days_from_civil(year, month, day) * 86400 + tod - host_time();
 			}
 			m_state = STATE_RUN;
