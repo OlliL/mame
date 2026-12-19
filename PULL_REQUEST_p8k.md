@@ -40,6 +40,16 @@ only P8000; there is no release of them on the EAW floppies. The ROMs of `p8000_
 (MON8 for the 8 bit board and MON16 for the 16 bit board) are named as the files on the
 EAW UDOS and WEGA start floppies.
 
+The serial clocks are not emulated edge by edge. The CTCs divide a 1.229 MHz oscillator down to
+the SIO clocks, and WEGA opens seven lines at 9600 baud, which would be 4.3 million timer events
+per second for lines that are mostly idle. The driver therefore takes the time constant
+written to the CTC, clocks the SIO channel itself and stops the clock while nothing is sent or
+received. The CTC channels keep their timer mode (the monitor self tests use it); only the
+count and the interrupt of the counter mode are missing on these channels, and I found no use
+of them in the monitors, the WEGA kernel and the standalone diagnostics. The 60 Hz clock of WEGA
+uses the clock input of the CTC device for the same reason. Together this made the idle
+machine nearly three times as fast.
+
 The console is the terminal of the P8000. Instead of simulating escape sequences it runs
 the terminal firmware on a U882 (Z8) with an i8275 CRTC, the refresh memory, the two
 character generators (ZG0 ASCII, ZG1 German umlauts), an IBM XT keyboard and the bell; it
@@ -53,7 +63,8 @@ so the RESET button of the computer is Ctrl+Pause and the NMI button moved from 
 The recommended keyboard mode is the natural one (`-natural`). The firmware has brackets,
 pipe and backslash on the keys of the German umlauts, so the terminal turns the characters
 typed (or pasted) on the host into the scancodes the firmware needs; they follow the layout
-of the host keyboard. In the emulated mode the keys keep their position, except that Ctrl
+of the host keyboard. `PORT_CHAR` is not enough for this, because the characters of these keys
+change with the character set selected by F1. In the emulated mode the keys keep their position, except that Ctrl
 (the Alt key for the firmware), Tab and Shift+Tab do what their names say and Delete sends
 DEL, the default interrupt character of WEGA. Shift+Delete is the line delete key in both
 modes. Held keys repeat, which the real machine leaves to the keyboard. F1 switches the
