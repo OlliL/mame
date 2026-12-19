@@ -123,8 +123,8 @@ private:
 	unsigned num_drives() const { return (m_hdd->exists() && m_hdd->get_info().sectorbytes == BLOCKLEN) ? 1 : 0; }
 	bool read_sector(uint32_t lba, uint8_t *buf) { return num_drives() && m_hdd->read(lba, buf); }
 	bool write_sector(uint32_t lba, const uint8_t *buf) { return num_drives() && m_hdd->write(lba, buf); }
-	bool read_blocks(uint32_t lba, unsigned count, bool skip_bad = false);
-	bool write_blocks(uint32_t lba, unsigned count, bool skip_bad = false);
+	bool read_blocks(uint32_t lba, unsigned len, bool skip_bad = false);
+	bool write_blocks(uint32_t lba, unsigned len, bool skip_bad = false);
 	uint8_t hdd_sectors() const { return m_par[18 + POS_PAR_WDC_PAR]; }
 	uint8_t hdd_heads() const { return m_par[17 + POS_PAR_WDC_PAR]; }
 	uint16_t hdd_cylinders() const { return (m_par[16 + POS_PAR_WDC_PAR] << 8) | m_par[15 + POS_PAR_WDC_PAR]; }

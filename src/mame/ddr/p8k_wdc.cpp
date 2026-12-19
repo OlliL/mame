@@ -209,17 +209,19 @@ void p8k_wdc_device::data_w(uint8_t data)
 
 // With "skip_bad" set, the tracks of the bad track table do not count: every block is
 // mapped on its own, so a transfer can go across bad tracks.
-bool p8k_wdc_device::read_blocks(uint32_t lba, unsigned count, bool skip_bad)
+// The firmware always handles whole sectors, also if the length (in bytes) is not a multiple
+// of the sector size: WEGA swaps in units of 256 bytes.
+bool p8k_wdc_device::read_blocks(uint32_t lba, unsigned len, bool skip_bad)
 {
-	for (unsigned i = 0; i < count; i++)
+	for (unsigned i = 0; i * BLOCKLEN < len; i++)
 		if (!read_sector(skip_bad ? skip_bad_tracks(lba + i) : lba + i, &m_buf[i * BLOCKLEN]))
 			return false;
 	return true;
 }
 
-bool p8k_wdc_device::write_blocks(uint32_t lba, unsigned count, bool skip_bad)
+bool p8k_wdc_device::write_blocks(uint32_t lba, unsigned len, bool skip_bad)
 {
-	for (unsigned i = 0; i < count; i++)
+	for (unsigned i = 0; i * BLOCKLEN < len; i++)
 		if (!write_sector(skip_bad ? skip_bad_tracks(lba + i) : lba + i, &m_buf[i * BLOCKLEN]))
 			return false;
 	return true;
@@ -516,7 +518,7 @@ void p8k_wdc_device::execute()
 	case CMD_RD_BLOCK:
 		if (uint8_t const err = validate_block(cmd_block()))
 			fail(err);
-		else if (!read_blocks(p8kblock2block(cmd_block()), count / BLOCKLEN, true))
+		else if (!read_blocks(p8kblock2block(cmd_block()), count, true))
 			fail(ERR_STANDARD);
 		else
 			start_tx(count);
@@ -524,7 +526,7 @@ void p8k_wdc_device::execute()
 
 	case CMD_RD_SECTOR:
 	case CMD_RD_SECTOR_BTT:
-		if (!read_blocks(cmd_sector(), count / BLOCKLEN, cmd == CMD_RD_SECTOR_BTT))
+		if (!read_blocks(cmd_sector(), count, cmd == CMD_RD_SECTOR_BTT))
 			fail(ERR_STANDARD);
 		else
 			start_tx(count);
@@ -622,12 +624,12 @@ void p8k_wdc_device::rx_done()
 			fail(err);
 			return;
 		}
-		ok = write_blocks(p8kblock2block(cmd_block()), count / BLOCKLEN, true);
+		ok = write_blocks(p8kblock2block(cmd_block()), count, true);
 		break;
 
 	case CMD_WR_SECTOR:
 	case CMD_WR_SECTOR_BTT:
-		ok = write_blocks(cmd_sector(), count / BLOCKLEN, m_cmd[0] == CMD_WR_SECTOR_BTT);
+		ok = write_blocks(cmd_sector(), count, m_cmd[0] == CMD_WR_SECTOR_BTT);
 		break;
 
 	case CMD_WR_WDC_RAM:
