@@ -115,7 +115,6 @@ private:
 	void kbd_deliver();
 	void send_key(uint16_t key);
 	void send_release(uint16_t key);
-	void start_repeat(uint16_t key, uint32_t source, char32_t ch);
 
 	uint16_t char_to_key(char32_t ch) const;
 	int queue_chars(const char32_t *text, size_t text_len);
@@ -155,7 +154,6 @@ private:
 	uint8_t m_dual_shifted = 0;  // dual keys that were pressed with shift held
 	uint16_t m_repeat_key = 0;
 	uint32_t m_repeat_source = 0; // input port parameter of the repeating key
-	uint32_t m_repeat_char = 0;   // or its natural keyboard code
 };
 
 p8k_terminal_device::p8k_terminal_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
@@ -187,8 +185,11 @@ const tiny_rom_entry *p8k_terminal_device::device_rom_region() const
 }
 
 
-#define KEY(bit, name, code, param) \
-	PORT_BIT(bit, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_NAME(name) PORT_CODE(code) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(p8k_terminal_device::key_changed), param)
+#define KEY_FIELD(bit, type, name, code, param) \
+	PORT_BIT(bit, IP_ACTIVE_HIGH, type) PORT_NAME(name) PORT_CODE(code) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(p8k_terminal_device::key_changed), param)
+#define KEY(bit, name, code, param) KEY_FIELD(bit, IPT_KEYBOARD, name, code, param)
+// not a keyboard type input: these keys stay active in the natural keyboard mode, as they have no character
+#define KEY_NOCHAR(bit, name, code, param) KEY_FIELD(bit, IPT_OTHER, name, code, param)
 
 // the parameter is the XT scancode (set 1) with the KEY_ flags of the device; the firmware knows
 // only the left shift key (2A), so the right shift key sends the same code
@@ -242,7 +243,7 @@ static INPUT_PORTS_START(p8k_terminal)
 	KEY(0x00000040, ";", KEYCODE_COLON, 0x027)
 	KEY(0x00000080, "'", KEYCODE_QUOTE, 0x028)
 	KEY(0x00000100, "^", KEYCODE_TILDE, 0x22b)
-	KEY(0x00000200, "Left Shift", KEYCODE_LSHIFT, 0x02a)
+	KEY_NOCHAR(0x00000200, "Left Shift", KEYCODE_LSHIFT, 0x02a)
 	KEY(0x00000400, "# (')", KEYCODE_BACKSLASH, 0x2000)
 	KEY(0x00000800, "Z", KEYCODE_Z, 0x02c)
 	KEY(0x00001000, "X", KEYCODE_X, 0x02d)
@@ -254,15 +255,15 @@ static INPUT_PORTS_START(p8k_terminal)
 	KEY(0x00040000, ",", KEYCODE_COMMA, 0x033)
 	KEY(0x00080000, ".", KEYCODE_STOP, 0x034)
 	KEY(0x00100000, "/", KEYCODE_SLASH, 0x035)
-	KEY(0x00200000, "Right Shift", KEYCODE_RSHIFT, 0x02a)
+	KEY_NOCHAR(0x00200000, "Right Shift", KEYCODE_RSHIFT, 0x02a)
 	KEY(0x00400000, "Keypad *", KEYCODE_ASTERISK, 0x037)
 	KEY(0x00800000, "Alt", KEYCODE_LALT, 0x038)
 	KEY(0x01000000, "Space", KEYCODE_SPACE, 0x039)
 	KEY(0x02000000, "Caps Lock", KEYCODE_CAPSLOCK, 0x03a)
-	KEY(0x04000000, "F1", KEYCODE_F1, 0x03b)
-	KEY(0x08000000, "F2", KEYCODE_F2, 0x03c)
-	KEY(0x10000000, "F3", KEYCODE_F3, 0x03d)
-	KEY(0x20000000, "F4", KEYCODE_F4, 0x03e)
+	KEY_NOCHAR(0x04000000, "F1", KEYCODE_F1, 0x03b)
+	KEY_NOCHAR(0x08000000, "F2", KEYCODE_F2, 0x03c)
+	KEY_NOCHAR(0x10000000, "F3", KEYCODE_F3, 0x03d)
+	KEY_NOCHAR(0x20000000, "F4", KEYCODE_F4, 0x03e)
 	KEY(0x40000000, "F5", KEYCODE_F5, 0x03f)
 	KEY(0x80000000, "F6", KEYCODE_F6, 0x040)
 	PORT_START("KEYS2")
@@ -288,25 +289,25 @@ static INPUT_PORTS_START(p8k_terminal)
 	KEY(0x00080000, "< >", KEYCODE_BACKSLASH2, 0x056)
 	KEY(0x00100000, "F11", KEYCODE_F11, 0x057)
 	KEY(0x00200000, "F12", KEYCODE_F12, 0x058)
-	// not a keyboard type input: it has to stay active in the natural keyboard mode, where SDL
-	// reports no character for this key
-	PORT_BIT(0x00400000, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("Keypad Enter") PORT_CODE(KEYCODE_ENTER_PAD) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(p8k_terminal_device::key_changed), 0x11c)
+	KEY_NOCHAR(0x00400000, "Keypad Enter", KEYCODE_ENTER_PAD, 0x11c)
 	KEY(0x00800000, "Keypad /", KEYCODE_SLASH_PAD, 0x135)
-	KEY(0x01000000, "Home", KEYCODE_HOME, 0x147)
-	KEY(0x02000000, "Up", KEYCODE_UP, 0x148)
-	KEY(0x04000000, "Page Up (Insert Character)", KEYCODE_PGUP, 0x149)
-	KEY(0x08000000, "Left", KEYCODE_LEFT, 0x14b)
-	KEY(0x10000000, "Right", KEYCODE_RIGHT, 0x14d)
-	KEY(0x20000000, "End", KEYCODE_END, 0x14f)
-	KEY(0x40000000, "Down", KEYCODE_DOWN, 0x150)
-	KEY(0x80000000, "Page Down (Insert Line)", KEYCODE_PGDN, 0x151)
+	KEY_NOCHAR(0x01000000, "Home", KEYCODE_HOME, 0x147)
+	KEY_NOCHAR(0x02000000, "Up", KEYCODE_UP, 0x148)
+	KEY_NOCHAR(0x04000000, "Page Up (Insert Character)", KEYCODE_PGUP, 0x149)
+	KEY_NOCHAR(0x08000000, "Left", KEYCODE_LEFT, 0x14b)
+	KEY_NOCHAR(0x10000000, "Right", KEYCODE_RIGHT, 0x14d)
+	KEY_NOCHAR(0x20000000, "End", KEYCODE_END, 0x14f)
+	KEY_NOCHAR(0x40000000, "Down", KEYCODE_DOWN, 0x150)
+	KEY_NOCHAR(0x80000000, "Page Down (Insert Line)", KEYCODE_PGDN, 0x151)
 	PORT_START("KEYS3")
-	KEY(0x00000001, "Insert", KEYCODE_INSERT, 0x152)
-	KEY(0x00000002, "DEL (Line Delete)", KEYCODE_DEL, 0x2002)
+	KEY_NOCHAR(0x00000001, "Insert", KEYCODE_INSERT, 0x152)
+	KEY_NOCHAR(0x00000002, "DEL (Line Delete)", KEYCODE_DEL, 0x2002)
 	KEY(0x00000004, "Right Ctrl", KEYCODE_RCONTROL, 0x038)
 INPUT_PORTS_END
 
+#undef KEY_NOCHAR
 #undef KEY
+#undef KEY_FIELD
 
 // keys with another scancode while shift is held on the host
 const p8k_terminal_device::dual_key p8k_terminal_device::DUAL_KEYS[3] =
@@ -405,7 +406,6 @@ void p8k_terminal_device::device_start()
 	save_item(NAME(m_dual_shifted));
 	save_item(NAME(m_repeat_key));
 	save_item(NAME(m_repeat_source));
-	save_item(NAME(m_repeat_char));
 }
 
 void p8k_terminal_device::device_reset()
@@ -580,24 +580,8 @@ void p8k_terminal_device::send_release(uint16_t key)
 	kbd_start();
 }
 
-void p8k_terminal_device::start_repeat(uint16_t key, uint32_t source, char32_t ch)
-{
-	m_repeat_key = key;
-	m_repeat_source = source;
-	m_repeat_char = ch;
-	m_repeat_timer->adjust(attotime::from_msec(500));
-}
-
 TIMER_CALLBACK_MEMBER(p8k_terminal_device::repeat_timer)
 {
-	// the natural keyboard reports only that a key was pressed, so look whether it is still held
-	if (m_repeat_char)
-	{
-		input_manager &input = machine().input();
-		if (!input.code_pressed(input.code_from_itemid(input_item_id(m_repeat_char - UCHAR_MAMEKEY_BEGIN))))
-			return;
-	}
-
 	if (m_kbd_count == 0)
 		send_key(m_repeat_key);
 	m_repeat_timer->adjust(attotime::from_msec(92));
@@ -634,7 +618,7 @@ void p8k_terminal_device::key_changed(ioport_field &field, uint32_t param, iopor
 
 	if (!pressed)
 	{
-		if (!m_repeat_char && m_repeat_source == param)
+		if (m_repeat_source == param)
 			m_repeat_timer->adjust(attotime::never);
 		send_release(key);
 		return;
@@ -646,47 +630,26 @@ void p8k_terminal_device::key_changed(ioport_field &field, uint32_t param, iopor
 	// terminal (F1 character set, F2 ADM-31/VT100, F3 video attributes, F4 break)
 	if (key == 0x3a)
 		m_caps = !m_caps;
-	if (key >= 0x3a && key <= 0x3e)
-		m_repeat_timer->adjust(attotime::never);
-	else
-		start_repeat(key, param, 0);
+	m_repeat_key = key;
+	m_repeat_source = param;
+	m_repeat_timer->adjust((key >= 0x3a && key <= 0x3e) ? attotime::never : attotime::from_msec(500));
 }
 
 
 // the key that makes the firmware send a character, 0 if there is none
 uint16_t p8k_terminal_device::char_to_key(char32_t ch) const
 {
-	input_manager &input = machine().input();
-	bool const shift = input.code_pressed(KEYCODE_LSHIFT) || input.code_pressed(KEYCODE_RSHIFT);
-
 	switch (ch)
 	{
 	case 0x08: return KEY_CHAR | KEY_PLAIN | 0x29;
-	case 0x09:
-		// Shift+Tab arrives as the same character; pasted text does not have the key pressed
-		return KEY_CHAR | KEY_PLAIN | ((shift && input.code_pressed(KEYCODE_TAB)) ? 0x0f : 0x1d);
+	case 0x09: return KEY_CHAR | KEY_PLAIN | ((m_host_shift > 0) ? 0x0f : 0x1d); // back tab with shift
 	case 0x0d:
-		// the Enter key of the keypad is always read as a key, ignore its character if there is one
-		if (input.code_pressed(KEYCODE_ENTER_PAD) && !input.code_pressed(KEYCODE_ENTER))
+		// the Enter key of the keypad is read as a key, ignore its character if there is one
+		if (machine().input().code_pressed(KEYCODE_ENTER_PAD) && !machine().input().code_pressed(KEYCODE_ENTER))
 			return 0;
 		return KEY_CHAR | KEY_PLAIN | 0x1c;
 	case 0x1b: return KEY_CHAR | KEY_PLAIN | 0x01;
 	case 0x7f: return KEY_CHAR | KEY_PLAIN | 0x0e;
-
-	case UCHAR_MAMEKEY(F1):     return KEY_CHAR | KEY_PLAIN | 0x3b;
-	case UCHAR_MAMEKEY(F2):     return KEY_CHAR | KEY_PLAIN | 0x3c;
-	case UCHAR_MAMEKEY(F3):     return KEY_CHAR | KEY_PLAIN | 0x3d;
-	case UCHAR_MAMEKEY(F4):     return KEY_CHAR | KEY_PLAIN | 0x3e;
-	case UCHAR_MAMEKEY(HOME):   return KEY_CHAR | KEY_PLAIN | KEY_E0 | 0x47;
-	case UCHAR_MAMEKEY(UP):     return KEY_CHAR | KEY_PLAIN | KEY_E0 | 0x48;
-	case UCHAR_MAMEKEY(PGUP):   return KEY_CHAR | KEY_PLAIN | KEY_E0 | 0x49;
-	case UCHAR_MAMEKEY(LEFT):   return KEY_CHAR | KEY_PLAIN | KEY_E0 | 0x4b;
-	case UCHAR_MAMEKEY(RIGHT):  return KEY_CHAR | KEY_PLAIN | KEY_E0 | 0x4d;
-	case UCHAR_MAMEKEY(END):    return KEY_CHAR | KEY_PLAIN | KEY_E0 | 0x4f;
-	case UCHAR_MAMEKEY(DOWN):   return KEY_CHAR | KEY_PLAIN | KEY_E0 | 0x50;
-	case UCHAR_MAMEKEY(PGDN):   return KEY_CHAR | KEY_PLAIN | KEY_E0 | 0x51;
-	case UCHAR_MAMEKEY(INSERT): return KEY_CHAR | KEY_PLAIN | KEY_E0 | 0x52;
-	case UCHAR_MAMEKEY(DEL):    return KEY_CHAR | KEY_PLAIN | (shift ? (KEY_E0 | 0x53) : 0x0e);
 	}
 
 	// the second character set has the German characters of DIN 66003
@@ -730,8 +693,8 @@ uint16_t p8k_terminal_device::char_to_key(char32_t ch) const
 
 bool p8k_terminal_device::accept_char(char32_t ch)
 {
-	// Esc and the numeric keypad are reported both as a key and as a character: take all keys, so
-	// that the natural keyboard does not replace them with the character, and ignore them later
+	// keys without a character are read from the input ports: take them here as well, so that the
+	// natural keyboard does not replace them with a character, and ignore them later
 	return ch >= UCHAR_MAMEKEY_BEGIN || char_to_key(ch) != 0;
 }
 
@@ -744,18 +707,13 @@ int p8k_terminal_device::queue_chars(const char32_t *text, size_t text_len)
 		if (std::size(m_kbd_fifo) - m_kbd_count < 8)
 			break;
 
-		char32_t const ch = text[count++];
-		uint16_t const key = char_to_key(ch);
-		if (!key)
-			continue;
-
-		m_repeat_timer->adjust(attotime::never);
-		send_key(key);
-		send_release(key);
-
-		// the host repeats characters, but not the cursor and editing keys
-		if (ch >= UCHAR_MAMEKEY_BEGIN && !((key & KEY_CODE) >= 0x3b && (key & KEY_CODE) <= 0x3e))
-			start_repeat(key, 0, ch);
+		uint16_t const key = char_to_key(text[count++]);
+		if (key)
+		{
+			m_repeat_timer->adjust(attotime::never);
+			send_key(key);
+			send_release(key);
+		}
 	}
 	return count;
 }
