@@ -50,6 +50,16 @@ character generators), so the machines need that set for the default console. Th
 takes every key while its keyboard is active (F3 is its VIDEO key, not the emulator reset),
 so the RESET button of the computer is Ctrl+Pause and the NMI button moved from F12 to Pause.
 
+The recommended keyboard mode is the natural one (`-natural`). The firmware has brackets,
+pipe and backslash on the keys of the German umlauts, so the terminal turns the characters
+typed (or pasted) on the host into the scancodes the firmware needs; they follow the layout
+of the host keyboard. In the emulated mode the keys keep their position, except that Ctrl
+(the Alt key for the firmware), Tab and Shift+Tab do what their names say and Delete sends
+DEL, the default interrupt character of WEGA. Shift+Delete is the line delete key in both
+modes. Held keys repeat, which the real machine leaves to the keyboard. F1 switches the
+character generator for the whole screen, so `{` already displayed turns into an umlaut
+and back; that is how the hardware works.
+
 Not emulated: the stop watch and weekday symbols of the clock module.
 
 Tested: a full build, `mame -validate`, the terminal on both machines (banner of the
