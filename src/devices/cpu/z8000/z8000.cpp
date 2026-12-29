@@ -273,6 +273,15 @@ void z8002_device::cycles(int cycles)
 	m_icount -= cycles;
 }
 
+// A repeating block instruction (LDIR, INIRB, ...) goes back to itself for each
+// element. It takes 11 + n * (9, 10 or 14) cycles: the 11 cycles of overhead
+// are in the cycle count of the opcode table, but only spent once.
+void z8002_device::repeat_block()
+{
+	m_pc = addr_sub(m_pc, 4);
+	cycles(-11);
+}
+
 #include "z8000ops.hxx"
 #include "z8000tbl.hxx"
 
