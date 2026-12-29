@@ -211,6 +211,7 @@ protected:
 	inline void WRPORT_B(int mode, uint16_t addr, uint8_t value);
 	inline void WRPORT_W(int mode, uint16_t addr, uint16_t value);
 	inline void cycles(int cycles);
+	inline void repeat_block();
 	virtual void PUSH_PC();
 	virtual void CHANGE_FCW(uint16_t fcw);
 	inline uint32_t make_segmented_pc(uint32_t addr);
