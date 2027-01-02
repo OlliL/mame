@@ -254,7 +254,7 @@ public:
 		, m_u130(*this, "u130")
 		, m_i8272(*this, "i8272")
 		, m_floppy(*this, "i8272:%u", 0U)
-		, m_keys(*this, "NMI")
+		, m_reset_key(*this, "RESETKEY")
 		, m_ramdev(*this, RAM_TAG)
 		, m_local_ram(*this, "local_ram", 0x800, ENDIANNESS_BIG)
 		, m_adp_view{{*this, "adp0"}, {*this, "adp1"}, {*this, "adp2"}, {*this, "adp3"}, {*this, "adp4"}, {*this, "adp5"}, {*this, "adp6"}, {*this, "adp7"}, {*this, "adp8"}, {*this, "adp9"}, {*this, "adp10"}, {*this, "adp11"}, {*this, "adp12"}, {*this, "adp13"}, {*this, "adp14"}, {*this, "adp15"}}
@@ -396,7 +396,7 @@ private:
 	optional_device<p8k_u130_device> m_u130;
 	required_device<i8272a_device> m_i8272;
 	required_device_array<floppy_connector, 2> m_floppy;
-	required_ioport m_keys;
+	required_ioport m_reset_key;
 	bool m_dma_int = false;
 	bool m_fdc_tc = false;
 
@@ -645,14 +645,16 @@ static INPUT_PORTS_START( p8k )
 
 	PORT_START("NMI")
 	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("NMI / RESET (with Ctrl)") PORT_CODE(KEYCODE_PAUSE) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(p8k_state::nmi_button), 0)
-	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Hold for RESET instead of NMI") PORT_CODE(KEYCODE_LCONTROL) PORT_CODE(KEYCODE_RCONTROL)
+
+	PORT_START("RESETKEY")
+	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Hold for RESET instead of NMI") PORT_CODE(KEYCODE_LCONTROL) PORT_CODE(KEYCODE_RCONTROL)
 INPUT_PORTS_END
 
 INPUT_CHANGED_MEMBER(p8k_state::nmi_button)
 {
 	// Ctrl+Pause is the RESET button; the keyboard of the console terminal takes all keys,
 	// so the reset key of the emulator (F3) does not reach MAME
-	if (newval && BIT(m_keys->read(), 1))
+	if (newval && BIT(m_reset_key->read(), 0))
 	{
 		machine().schedule_soft_reset();
 		return;
