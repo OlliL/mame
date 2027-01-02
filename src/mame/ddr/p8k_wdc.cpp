@@ -13,6 +13,10 @@
 #include "emu.h"
 #include "p8k_wdc.h"
 
+#include <algorithm>
+#include <cstring>
+
+
 DEFINE_DEVICE_TYPE(P8K_WDC, p8k_wdc_device, "p8k_wdc", "P8000 WDC (software emulation)")
 
 void p8k_wdc_device::device_add_mconfig(machine_config &config)
@@ -101,7 +105,7 @@ TIMER_CALLBACK_MEMBER(p8k_wdc_device::timer_cb)
 	}
 }
 
-void p8k_wdc_device::start_tx(unsigned len)
+void p8k_wdc_device::start_tx(uint32_t len)
 {
 	m_phase = PH_TX;
 	m_len = len;
@@ -111,7 +115,7 @@ void p8k_wdc_device::start_tx(unsigned len)
 	set_status(ST_WDATA);
 }
 
-void p8k_wdc_device::start_rx(unsigned len)
+void p8k_wdc_device::start_rx(uint32_t len)
 {
 	m_len = len;
 	m_pos = 0;
@@ -211,17 +215,17 @@ void p8k_wdc_device::data_w(uint8_t data)
 // mapped on its own, so a transfer can go across bad tracks.
 // The firmware always handles whole sectors, also if the length (in bytes) is not a multiple
 // of the sector size: WEGA swaps in units of 256 bytes.
-bool p8k_wdc_device::read_blocks(uint32_t lba, unsigned len, bool skip_bad)
+bool p8k_wdc_device::read_blocks(uint32_t lba, uint32_t len, bool skip_bad)
 {
-	for (unsigned i = 0; i * BLOCKLEN < len; i++)
+	for (uint32_t i = 0; i * BLOCKLEN < len; i++)
 		if (!read_sector(skip_bad ? skip_bad_tracks(lba + i) : lba + i, &m_buf[i * BLOCKLEN]))
 			return false;
 	return true;
 }
 
-bool p8k_wdc_device::write_blocks(uint32_t lba, unsigned len, bool skip_bad)
+bool p8k_wdc_device::write_blocks(uint32_t lba, uint32_t len, bool skip_bad)
 {
-	for (unsigned i = 0; i * BLOCKLEN < len; i++)
+	for (uint32_t i = 0; i * BLOCKLEN < len; i++)
 		if (!write_sector(skip_bad ? skip_bad_tracks(lba + i) : lba + i, &m_buf[i * BLOCKLEN]))
 			return false;
 	return true;
@@ -231,16 +235,16 @@ bool p8k_wdc_device::write_blocks(uint32_t lba, unsigned len, bool skip_bad)
 // high/low, head) of the tracks that are bad, sorted, and 0xff 0xff 0xff after the last one.
 // The tracks are numbered cylinder * heads + head, the entries beyond the first
 // cylinder (it holds PAR and BTT) are skipped by the P8000 block addressing.
-unsigned p8k_wdc_device::btt_tracks(uint32_t *tracks) const
+uint32_t p8k_wdc_device::btt_tracks(uint32_t *tracks) const
 {
 	const uint8_t *btt = &m_par[POS_PAR_WDC_BTT];
-	const unsigned entries = std::min<unsigned>((btt[0] | (btt[1] << 8)) / 3, 40);
-	unsigned count = 0;
+	const uint32_t entries = std::min<uint32_t>((btt[0] | (btt[1] << 8)) / 3, 40);
+	uint32_t count = 0;
 
-	for (unsigned i = 0; i < entries; i++)
+	for (uint32_t i = 0; i < entries; i++)
 	{
-		const unsigned cyl = (btt[2 + i * 3] << 8) | btt[3 + i * 3];
-		const unsigned head = btt[4 + i * 3];
+		const uint32_t cyl = (btt[2 + i * 3] << 8) | btt[3 + i * 3];
+		const uint32_t head = btt[4 + i * 3];
 		if (cyl == 0 || cyl >= hdd_cylinders() || head >= hdd_heads())
 			continue;
 		tracks[count++] = cyl * hdd_heads() + head;
@@ -260,14 +264,18 @@ void p8k_wdc_device::clear_btt()
 // is at or before it.
 uint32_t p8k_wdc_device::skip_bad_tracks(uint32_t lba) const
 {
+	// the host can write a parameter table without sectors
+	if (!hdd_sectors())
+		return lba;
+
 	uint32_t track = lba / hdd_sectors();
 	const uint32_t sector = lba % hdd_sectors();
 
 	if (m_disk_valid)
 	{
 		uint32_t tracks[40];
-		const unsigned count = btt_tracks(tracks);
-		for (unsigned i = 0; i < count; i++)
+		const uint32_t count = btt_tracks(tracks);
+		for (uint32_t i = 0; i < count; i++)
 			if (tracks[i] <= track)
 				track++;
 	}
@@ -280,17 +288,17 @@ uint32_t p8k_wdc_device::skip_bad_tracks(uint32_t lba) const
 bool p8k_wdc_device::btt_valid() const
 {
 	const uint8_t *btt = &m_par[POS_PAR_WDC_BTT];
-	const unsigned bytes = btt[0] | (btt[1] << 8);
+	const uint32_t bytes = btt[0] | (btt[1] << 8);
 	if (bytes == 0)
 		return true;
 	if (bytes % 3 || bytes > 120)
 		return false;
 
 	int last = -1;
-	for (unsigned i = 0; i < bytes; i += 3)
+	for (uint32_t i = 0; i < bytes; i += 3)
 	{
-		const unsigned cyl = (btt[2 + i] << 8) | btt[3 + i];
-		const unsigned head = btt[4 + i];
+		const uint32_t cyl = (btt[2 + i] << 8) | btt[3 + i];
+		const uint32_t head = btt[4 + i];
 		if (cyl >= hdd_cylinders() || head >= hdd_heads())
 			return false;
 		const int track = int(cyl * hdd_heads() + head);
@@ -323,14 +331,14 @@ uint8_t p8k_wdc_device::validate_sector() const
 uint8_t p8k_wdc_device::add_btt_entry(uint16_t cyl, uint8_t head)
 {
 	uint8_t *btt = &m_par[POS_PAR_WDC_BTT];
-	unsigned count = btt[0] | (btt[1] << 8);
+	uint32_t count = btt[0] | (btt[1] << 8);
 	if (count > 39 * 3)
 		return ERR_BTT_FULL;
 
-	unsigned pos = 0;
+	uint32_t pos = 0;
 	for (; pos < count; pos += 3)
 	{
-		const unsigned c = (btt[2 + pos] << 8) | btt[3 + pos];
+		const uint32_t c = (btt[2 + pos] << 8) | btt[3 + pos];
 		if (c > cyl || (c == cyl && btt[4 + pos] >= head))
 		{
 			if (c == cyl && btt[4 + pos] == head)
@@ -340,7 +348,7 @@ uint8_t p8k_wdc_device::add_btt_entry(uint16_t cyl, uint8_t head)
 	}
 
 	// shift the rest of the table and the end mark
-	memmove(&btt[2 + pos + 3], &btt[2 + pos], count - pos + 3);
+	std::copy_backward(&btt[2 + pos], &btt[2 + count + 3], &btt[2 + count + 6]);
 	btt[2 + pos] = cyl >> 8;
 	btt[3 + pos] = uint8_t(cyl);
 	btt[4 + pos] = head;
@@ -414,7 +422,7 @@ void p8k_wdc_device::init_disk()
 
 	if (memcmp(sector, "WDC_4.2", 7) == 0)
 	{
-		memcpy(m_par, sector, BLOCKLEN);
+		std::copy_n(sector, BLOCKLEN, m_par);
 		set_disk_valid();
 		if (!btt_valid())
 			clear_btt();
@@ -434,7 +442,7 @@ void p8k_wdc_device::init_disk()
 void p8k_wdc_device::execute()
 {
 	const uint8_t cmd = m_cmd[0];
-	const unsigned count = m_cmd[6] | (m_cmd[7] << 8);
+	const uint32_t count = m_cmd[6] | (m_cmd[7] << 8);
 
 	if (m_initialized)
 	{
@@ -534,8 +542,8 @@ void p8k_wdc_device::execute()
 
 	case CMD_RD_WDC_RAM:
 		{
-			const unsigned addr = ((m_cmd[2] << 8) | m_cmd[1]) - 0x2000;
-			for (unsigned i = 0; i < count; i++)
+			const uint32_t addr = ((m_cmd[2] << 8) | m_cmd[1]) - 0x2000;
+			for (uint32_t i = 0; i < count; i++)
 				m_buf[i] = m_ram[(addr + i) % RAMSIZE];
 			start_tx(count);
 		}
@@ -547,7 +555,7 @@ void p8k_wdc_device::execute()
 		break;
 
 	case CMD_RD_BTTAB:
-		for (unsigned i = 0; i < count; i++)
+		for (uint32_t i = 0; i < count; i++)
 			m_buf[i] = m_par[(POS_PAR_WDC_BTT + i) % BLOCKLEN];
 		start_tx(count);
 		break;
@@ -567,7 +575,7 @@ void p8k_wdc_device::execute()
 	case CMD_FMTBTT_TRACK:
 		{
 			uint8_t const zero[BLOCKLEN] = { };
-			for (unsigned i = 0; i < hdd_sectors() && ok; i++)
+			for (uint32_t i = 0; i < hdd_sectors() && ok; i++)
 				ok = write_sector(cmd_sector() + i, zero);
 		}
 		if (ok)
@@ -584,7 +592,7 @@ void p8k_wdc_device::execute()
 		break;
 
 	case CMD_VER_TRACK:
-		for (unsigned i = 0; i < hdd_sectors() && ok; i++)
+		for (uint32_t i = 0; i < hdd_sectors() && ok; i++)
 			ok = read_sector(cmd_sector() + i, m_buf.get());
 		if (ok)
 			done();
@@ -613,7 +621,7 @@ void p8k_wdc_device::execute()
 // all data of a host-to-controller transfer has arrived
 void p8k_wdc_device::rx_done()
 {
-	const unsigned count = m_len;
+	const uint32_t count = m_len;
 	bool ok = true;
 
 	switch (m_cmd[0])
@@ -634,8 +642,8 @@ void p8k_wdc_device::rx_done()
 
 	case CMD_WR_WDC_RAM:
 		{
-			const unsigned addr = ((m_cmd[2] << 8) | m_cmd[1]) - 0x2000;
-			for (unsigned i = 0; i < count; i++)
+			const uint32_t addr = ((m_cmd[2] << 8) | m_cmd[1]) - 0x2000;
+			for (uint32_t i = 0; i < count; i++)
 				m_ram[(addr + i) % RAMSIZE] = m_buf[i];
 		}
 		break;

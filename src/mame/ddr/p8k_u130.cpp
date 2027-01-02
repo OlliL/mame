@@ -83,13 +83,13 @@ DEFINE_DEVICE_TYPE(P8K_U130, p8k_u130_device, "p8k_u130", "P8000 U130 clock modu
 namespace {
 
 // days since 1970-01-01 of a date in the proleptic Gregorian calendar
-int64_t days_from_civil(int64_t y, unsigned m, unsigned d)
+int64_t days_from_civil(int64_t y, uint32_t m, uint32_t d)
 {
 	y -= (m <= 2) ? 1 : 0;
 	int64_t const era = (y >= 0 ? y : y - 399) / 400;
-	unsigned const yoe = unsigned(y - era * 400);
-	unsigned const doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
-	unsigned const doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	uint32_t const yoe = uint32_t(y - era * 400);
+	uint32_t const doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+	uint32_t const doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
 	return era * 146097 + int64_t(doe) - 719468;
 }
 
@@ -145,6 +145,9 @@ bool p8k_u130_device::nvram_write(util::write_stream &file)
 
 void p8k_u130_device::device_start()
 {
+	m_start = 0;
+	std::fill(std::begin(m_v), std::end(m_v), 0);
+
 	save_item(NAME(m_offset));
 	save_item(NAME(m_state));
 	save_item(NAME(m_date));

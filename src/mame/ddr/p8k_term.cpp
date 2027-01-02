@@ -45,13 +45,12 @@
 #include "emu.h"
 #include "p8k_term.h"
 
-#include "input.h"
-#include "natkeyboard.h"
-
 #include "cpu/z8/z8.h"
 #include "sound/beep.h"
 #include "video/i8275.h"
 
+#include "input.h"
+#include "natkeyboard.h"
 #include "screen.h"
 #include "speaker.h"
 
@@ -107,8 +106,25 @@ private:
 	};
 
 	struct dual_key { uint16_t normal, shifted; };
-	static const dual_key DUAL_KEYS[3];
-	static const uint8_t ASCII_KEYS[0x5f];
+
+	// keys with another scancode while shift is held on the host
+	static constexpr dual_key DUAL_KEYS[3] =
+	{
+		{ 0x2b, 0x0d | KEY_PLAIN }, // # and '
+		{ 0x1d, 0x0f },             // Tab and back tab
+		{ 0x0e, 0x53 | KEY_E0 }     // DEL and line delete
+	};
+
+	// scancodes of the characters 20-7E in the tables of the firmware, bit 7 = with shift
+	static constexpr uint8_t ASCII_KEYS[0x5f] =
+	{
+		0x39, 0x82, 0x83, 0x2b, 0x85, 0x86, 0x87, 0x0d, 0x89, 0x8a, 0x9b, 0x1b, 0x33, 0x35, 0x34, 0x88, //  !"#$%&'()*+,-./
+		0x0b, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0xb4, 0xb3, 0x56, 0x8b, 0xd6, 0x8c, // 0-9:;<=>?
+		0x84, 0x9e, 0xb0, 0xae, 0xa0, 0x92, 0xa1, 0xa2, 0xa3, 0x97, 0xa4, 0xa5, 0xa6, 0xb2, 0xb1, 0x98, // @A-O
+		0x99, 0x90, 0x93, 0x9f, 0x94, 0x96, 0xaf, 0x91, 0xad, 0xac, 0x95, 0x28, 0x27, 0x1a, 0xab, 0xb5, // P-Z[\]^_
+		0x8d, 0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, // `a-o
+		0x19, 0x10, 0x13, 0x1f, 0x14, 0x16, 0x2f, 0x11, 0x2d, 0x2c, 0x15, 0xa8, 0xa7, 0x9a, 0x0c        // p-z{|}~
+	};
 
 	void kbd_queue(uint8_t data);
 	void kbd_start();
@@ -149,11 +165,12 @@ private:
 	bool m_kbd_ready;
 	bool m_kbd_hold;             // the last scancode was a key the firmware has to process
 	bool m_caps;                 // caps lock state of the firmware
-	int m_host_shift = 0;        // number of shift keys held on the host
-	int m_host_ctrl = 0;         // number of control keys held on the host
-	uint8_t m_dual_shifted = 0;  // dual keys that were pressed with shift held
-	uint16_t m_repeat_key = 0;
-	uint32_t m_repeat_source = 0; // input port parameter of the repeating key
+	int32_t m_host_shift;        // number of shift keys held on the host
+	int32_t m_host_ctrl;         // number of control keys held on the host
+	uint8_t m_dual_shifted;  // dual keys that were pressed with shift held
+	uint16_t m_repeat_key;
+	uint32_t m_repeat_source; // input port parameter of the repeating key
+	uint8_t m_color;          // phosphor color, read from the configuration once per frame
 };
 
 p8k_terminal_device::p8k_terminal_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
@@ -309,25 +326,6 @@ INPUT_PORTS_END
 #undef KEY
 #undef KEY_FIELD
 
-// keys with another scancode while shift is held on the host
-const p8k_terminal_device::dual_key p8k_terminal_device::DUAL_KEYS[3] =
-{
-	{ 0x2b, 0x0d | KEY_PLAIN }, // # and '
-	{ 0x1d, 0x0f },             // Tab and back tab
-	{ 0x0e, 0x53 | KEY_E0 }     // DEL and line delete
-};
-
-// scancodes of the characters 20-7E in the tables of the firmware, bit 7 = with shift
-const uint8_t p8k_terminal_device::ASCII_KEYS[0x5f] =
-{
-	0x39, 0x82, 0x83, 0x2b, 0x85, 0x86, 0x87, 0x0d, 0x89, 0x8a, 0x9b, 0x1b, 0x33, 0x35, 0x34, 0x88, //  !"#$%&'()*+,-./
-	0x0b, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0xb4, 0xb3, 0x56, 0x8b, 0xd6, 0x8c, // 0-9:;<=>?
-	0x84, 0x9e, 0xb0, 0xae, 0xa0, 0x92, 0xa1, 0xa2, 0xa3, 0x97, 0xa4, 0xa5, 0xa6, 0xb2, 0xb1, 0x98, // @A-O
-	0x99, 0x90, 0x93, 0x9f, 0x94, 0x96, 0xaf, 0x91, 0xad, 0xac, 0x95, 0x28, 0x27, 0x1a, 0xab, 0xb5, // P-Z[\]^_
-	0x8d, 0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, // `a-o
-	0x19, 0x10, 0x13, 0x1f, 0x14, 0x16, 0x2f, 0x11, 0x2d, 0x2c, 0x15, 0xa8, 0xa7, 0x9a, 0x0c        // p-z{|}~
-};
-
 ioport_constructor p8k_terminal_device::device_input_ports() const
 {
 	return INPUT_PORTS_NAME(p8k_terminal);
@@ -387,6 +385,12 @@ void p8k_terminal_device::device_start()
 
 	std::fill(std::begin(m_bram), std::end(m_bram), 0);
 	m_dma_addr = 0;
+	m_host_shift = 0;
+	m_host_ctrl = 0;
+	m_dual_shifted = 0;
+	m_repeat_key = 0;
+	m_repeat_source = 0;
+	m_color = 0;
 
 	save_item(NAME(m_kbd_fifo));
 	save_item(NAME(m_kbd_head));
@@ -503,7 +507,10 @@ void p8k_terminal_device::dma_service()
 void p8k_terminal_device::vrtc_w(int state)
 {
 	if (state)
+	{
+		m_color = std::min<uint8_t>(m_conf->read() & 0x03, 2);
 		m_mcu->pulse_input_line(INPUT_LINE_IRQ0, m_mcu->minimum_quantum_time());
+	}
 }
 
 
@@ -594,7 +601,7 @@ void p8k_terminal_device::key_changed(ioport_field &field, uint32_t param, iopor
 	// shift and Ctrl: several host keys share one scancode
 	if (param == 0x2a || param == 0x38)
 	{
-		int &held = (param == 0x2a) ? m_host_shift : m_host_ctrl;
+		int32_t &held = (param == 0x2a) ? m_host_shift : m_host_ctrl;
 		held = std::max(held + (pressed ? 1 : -1), 0);
 		if (pressed)
 			m_repeat_timer->adjust(attotime::never);
@@ -610,7 +617,7 @@ void p8k_terminal_device::key_changed(ioport_field &field, uint32_t param, iopor
 	if (param & KEY_DUAL)
 	{
 		// the release belongs to the code that was sent when the key was pressed
-		unsigned const index = param & 0x03;
+		uint32_t const index = param & 0x03;
 		if (pressed)
 			m_dual_shifted = (m_dual_shifted & ~(1 << index)) | ((m_host_shift > 0) ? (1 << index) : 0);
 		key = BIT(m_dual_shifted, index) ? DUAL_KEYS[index].shifted : DUAL_KEYS[index].normal;
@@ -735,12 +742,12 @@ I8275_DRAW_CHARACTER_MEMBER(p8k_terminal_device::display_pixels)
 	if (BIT(attr, LTEN))
 		bits = 0xff;
 
-	static constexpr rgb_t colors[3][2] = {
+	static constexpr rgb_t COLORS[3][2] = {
 		{ rgb_t(0x00, 0xa0, 0x00), rgb_t(0x40, 0xff, 0x40) },
 		{ rgb_t(0xc0, 0x80, 0x00), rgb_t(0xff, 0xc0, 0x20) },
 		{ rgb_t(0xa0, 0xa0, 0xa0), rgb_t(0xff, 0xff, 0xff) },
 	};
-	rgb_t const fg = colors[std::min<unsigned>(m_conf->read() & 0x03, 2)][BIT(attr, HLGT)];
+	rgb_t const fg = COLORS[m_color][BIT(attr, HLGT)];
 
 	uint32_t *const dest = &bitmap.pix(y, x);
 	for (int i = 0; i < 8; i++)

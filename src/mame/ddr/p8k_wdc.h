@@ -10,6 +10,8 @@
 #ifndef MAME_DDR_P8K_WDC_H
 #define MAME_DDR_P8K_WDC_H
 
+#pragma once
+
 #include "imagedev/harddriv.h"
 
 
@@ -96,15 +98,15 @@ private:
 		ERR_CYL0_NOT_READABLE = 0x31
 	};
 
-	enum { ST_IDLE = 0, ST_GCMD = 1, ST_RDATA = 2, ST_WDATA = 3, ST_ERROR = 7 };
-	enum { PH_CMD, PH_BUSY, PH_RX, PH_TX, PH_HELD };
+	enum : uint8_t { ST_IDLE = 0, ST_GCMD = 1, ST_RDATA = 2, ST_WDATA = 3, ST_ERROR = 7 };
+	enum : uint8_t { PH_CMD, PH_BUSY, PH_RX, PH_TX, PH_HELD };
 	enum { TM_EXEC, TM_ENTER_CMD, TM_ERROR, TM_RX_DONE };
 
-	static constexpr unsigned BLOCKLEN = 512;
-	static constexpr unsigned BUFSIZE = 4096;
-	static constexpr unsigned RAMSIZE = 4096;     // WDC S-RAM, mapped at 0x2000 on the WDC
-	static constexpr unsigned POS_PAR_WDC_PAR = 8;
-	static constexpr unsigned POS_PAR_WDC_BTT = 0x88;
+	static constexpr uint32_t BLOCKLEN = 512;
+	static constexpr uint32_t BUFSIZE = 4096;
+	static constexpr uint32_t RAMSIZE = 4096;     // WDC S-RAM, mapped at 0x2000 on the WDC
+	static constexpr uint32_t POS_PAR_WDC_PAR = 8;
+	static constexpr uint32_t POS_PAR_WDC_BTT = 0x88;
 
 	TIMER_CALLBACK_MEMBER(timer_cb);
 
@@ -112,19 +114,19 @@ private:
 	void enter_cmd();
 	void set_status(uint8_t status) { m_status = status; m_status_cb(status_r()); }
 	void begin_busy(int tm, const attotime &delay);
-	void start_tx(unsigned len);
-	void start_rx(unsigned len);
+	void start_tx(uint32_t len);
+	void start_rx(uint32_t len);
 	void done() { begin_busy(TM_ENTER_CMD, attotime::from_usec(100)); }
 	void fail(uint8_t code);
 	void execute();
 	void rx_done();
 
 	// disk and parameter table
-	unsigned num_drives() const { return (m_hdd->exists() && m_hdd->get_info().sectorbytes == BLOCKLEN) ? 1 : 0; }
+	uint32_t num_drives() const { return (m_hdd->exists() && m_hdd->get_info().sectorbytes == BLOCKLEN) ? 1 : 0; }
 	bool read_sector(uint32_t lba, uint8_t *buf) { return num_drives() && m_hdd->read(lba, buf); }
 	bool write_sector(uint32_t lba, const uint8_t *buf) { return num_drives() && m_hdd->write(lba, buf); }
-	bool read_blocks(uint32_t lba, unsigned len, bool skip_bad = false);
-	bool write_blocks(uint32_t lba, unsigned len, bool skip_bad = false);
+	bool read_blocks(uint32_t lba, uint32_t len, bool skip_bad = false);
+	bool write_blocks(uint32_t lba, uint32_t len, bool skip_bad = false);
 	uint8_t hdd_sectors() const { return m_par[18 + POS_PAR_WDC_PAR]; }
 	uint8_t hdd_heads() const { return m_par[17 + POS_PAR_WDC_PAR]; }
 	uint16_t hdd_cylinders() const { return (m_par[16 + POS_PAR_WDC_PAR] << 8) | m_par[15 + POS_PAR_WDC_PAR]; }
@@ -132,7 +134,7 @@ private:
 	uint16_t cmd_cyl() const { return m_cmd[2] | (m_cmd[3] << 8); }
 	uint32_t cmd_sector() const { return (uint32_t(cmd_cyl()) * hdd_heads() + m_cmd[4]) * hdd_sectors() + m_cmd[5] - 1; }
 	uint32_t cmd_block() const { return cmd_cyl() | (uint32_t(m_cmd[4]) << 16) | (uint32_t(m_cmd[5]) << 24); }
-	unsigned btt_tracks(uint32_t *tracks) const;
+	uint32_t btt_tracks(uint32_t *tracks) const;
 	void clear_btt();
 	bool btt_valid() const;
 	uint32_t skip_bad_tracks(uint32_t lba) const;
@@ -153,14 +155,14 @@ private:
 	bool m_te = false;
 	bool m_dummy_pending = false;
 	bool m_in_reset = true;      // RESET line (PIO2 B5) held by the host / pulled up while the PIO is an input
-	int m_phase = PH_CMD;
+	uint8_t m_phase = PH_CMD;
 
 	// transfer state
 	uint8_t m_cmd[9] = { };
-	unsigned m_cmd_idx = 0;
+	uint8_t m_cmd_idx = 0;
 	std::unique_ptr<uint8_t []> m_buf;
-	unsigned m_len = 0;
-	unsigned m_pos = 0;
+	uint32_t m_len = 0;
+	uint32_t m_pos = 0;
 	uint8_t m_err_code = 0;
 
 	// controller state

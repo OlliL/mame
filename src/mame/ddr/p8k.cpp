@@ -154,20 +154,21 @@
 #include "machine/z80dma.h"
 #include "machine/z80pio.h"
 #include "machine/z80sio.h"
-#include "sound/beep.h"
 
-#include "input.h"
-#include "speaker.h"
-
+#include <algorithm>
 
 //#define VERBOSE 1
 #include "logmacro.h"
+
+
+namespace {
 
 class p8k_16_daisy_device : public device_t, public z80_daisy_chain_interface
 {
 public:
 	p8k_16_daisy_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
-	uint16_t viack_r() {
+	uint16_t viack_r()
+	{
 		device_z80daisy_interface *intf = daisy_get_irq_device();
 		return intf ? intf->z80daisy_irq_ack() : 0;
 	}
@@ -183,20 +184,13 @@ public:
 			m_int_cb(CLEAR_LINE);
 		}
 	}
+
 protected:
-	void device_start() override {}
+	virtual void device_start() override ATTR_COLD;
+
 private:
 	devcb_write_line m_int_cb;
 };
-
-DEFINE_DEVICE_TYPE(P8K_16_DAISY, p8k_16_daisy_device, "p8k_16_daisy", "P8000 16-bit daisy chain device")
-
-p8k_16_daisy_device::p8k_16_daisy_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
-	: device_t(mconfig, P8K_16_DAISY, tag, owner, clock)
-	, z80_daisy_chain_interface(mconfig, *this)
-	, m_int_cb(*this) {}
-
-namespace {
 
 // The DMA controller of the 8 bit board reads back one less than the number of
 // bytes transferred (needed by the monitor's hardware self-test).
@@ -206,17 +200,35 @@ public:
 	p8k_dma_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
 
 protected:
-	virtual u16 byte_counter() const override { return m_byte_counter - 1; }
+	virtual u16 byte_counter() const override;
 };
 
 } // anonymous namespace
 
+DEFINE_DEVICE_TYPE_PRIVATE(P8K_16_DAISY, p8k_16_daisy_device, p8k_16_daisy_device, "p8k_16_daisy", "P8000 16-bit daisy chain device")
 DEFINE_DEVICE_TYPE_PRIVATE(P8K_DMA, ua858d_device, p8k_dma_device, "p8k_dma", "P8000 DMA controller")
+
+p8k_16_daisy_device::p8k_16_daisy_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
+	: device_t(mconfig, P8K_16_DAISY, tag, owner, clock)
+	, z80_daisy_chain_interface(mconfig, *this)
+	, m_int_cb(*this)
+{
+}
+
+void p8k_16_daisy_device::device_start()
+{
+}
 
 p8k_dma_device::p8k_dma_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: ua858d_device(mconfig, P8K_DMA, tag, owner, clock)
 {
 }
+
+u16 p8k_dma_device::byte_counter() const
+{
+	return m_byte_counter - 1;
+}
+
 
 namespace {
 
@@ -241,6 +253,8 @@ public:
 		, m_wdc(*this, "wdc")
 		, m_u130(*this, "u130")
 		, m_i8272(*this, "i8272")
+		, m_floppy(*this, "i8272:%u", 0U)
+		, m_keys(*this, "NMI")
 		, m_ramdev(*this, RAM_TAG)
 		, m_local_ram(*this, "local_ram", 0x800, ENDIANNESS_BIG)
 		, m_adp_view{{*this, "adp0"}, {*this, "adp1"}, {*this, "adp2"}, {*this, "adp3"}, {*this, "adp4"}, {*this, "adp5"}, {*this, "adp6"}, {*this, "adp7"}, {*this, "adp8"}, {*this, "adp9"}, {*this, "adp10"}, {*this, "adp11"}, {*this, "adp12"}, {*this, "adp13"}, {*this, "adp14"}, {*this, "adp15"}}
@@ -264,8 +278,10 @@ protected:
 	virtual void machine_reset() override ATTR_COLD;
 
 private:
-	uint8_t port0_r(offs_t offset);
-	void port0_w(offs_t offset, uint8_t data);
+	void adp_w(offs_t offset, uint8_t data);
+	uint8_t res_rff_r();
+	void res_rff_w(uint8_t data);
+	void release_adp();
 	void adp_update(int slice);
 	void install_memory8();
 
@@ -321,14 +337,14 @@ private:
 	void invalidate_caches();
 
 	TIMER_CALLBACK_MEMBER(baud_tick);
-	void baud_wake(unsigned channel);
-	void baud_stop(unsigned channel);
-	void baud_ctc_w(unsigned channel, uint8_t data);
-	template <unsigned N> void ctc8_w(offs_t offset, uint8_t data);
-	template <unsigned N> void ctc16_w(offs_t offset, uint8_t data);
-	template <unsigned N> void sio8_w(offs_t offset, uint8_t data);
-	template <unsigned N> void sio16_w(offs_t offset, uint8_t data);
-	void add_tty(machine_config &config, const char *tag, unsigned channel, void (*options)(device_slot_interface &) = default_rs232_devices, const char *dflt = nullptr);
+	void baud_wake(uint32_t channel);
+	void baud_stop(uint32_t channel);
+	void baud_ctc_w(uint32_t channel, uint8_t data);
+	template <uint32_t N> void ctc8_w(offs_t offset, uint8_t data);
+	template <uint32_t N> void ctc16_w(offs_t offset, uint8_t data);
+	template <uint32_t N> void sio8_w(offs_t offset, uint8_t data);
+	template <uint32_t N> void sio16_w(offs_t offset, uint8_t data);
+	void add_tty(machine_config &config, const char *tag, uint32_t channel, void (*options)(device_slot_interface &) = default_rs232_devices, const char *dflt = nullptr);
 
 	void stack_strobe() { m_ctc[0]->trg3(1); m_ctc[0]->trg3(0); }
 	uint16_t stck_lram_r(offs_t offset, uint16_t mem_mask);
@@ -378,7 +394,9 @@ private:
 	optional_device<z80pio_device> m_u_pio2;      // 16 bit board: WDC
 	optional_device<p8k_wdc_device> m_wdc;
 	optional_device<p8k_u130_device> m_u130;
-	optional_device<i8272a_device> m_i8272;
+	required_device<i8272a_device> m_i8272;
+	required_device_array<floppy_connector, 2> m_floppy;
+	required_ioport m_keys;
 	bool m_dma_int = false;
 	bool m_fdc_tc = false;
 
@@ -437,47 +455,51 @@ void p8k_state::p8k_memmap(address_map &map)
 
 void p8k_state::p8k_iomap(address_map &map)
 {
-	map.global_mask(0xff);
-	map(0x00, 0x07).rw(FUNC(p8k_state::port0_r), FUNC(p8k_state::port0_w)); // MH7489
-	map(0x08, 0x0b).r(m_ctc8[0], FUNC(z80ctc_device::read)).w(FUNC(p8k_state::ctc8_w<0>));
-	map(0x0c, 0x0f).r(m_pio0, FUNC(z80pio_device::read_alt)).w(FUNC(p8k_state::pio0_w));
-	map(0x10, 0x10).lw8(NAME([this] (uint8_t data) { m_p16a = data; }));   // data to the 16 bit board
-	map(0x14, 0x14).w(FUNC(p8k_state::p16b_w));   // status/strobe/INT to the 16 bit board
-	map(0x18, 0x1b).rw(m_pio1, FUNC(z80pio_device::read_alt), FUNC(z80pio_device::write_alt));
-	map(0x1c, 0x1f).rw(m_pio2, FUNC(z80pio_device::read_alt), FUNC(z80pio_device::write_alt));
-	map(0x20, 0x21).m(m_i8272, FUNC(i8272a_device::map));
-	map(0x24, 0x27).r(m_sio[2], FUNC(z80sio_device::ba_cd_r)).w(FUNC(p8k_state::sio8_w<2>));
-	map(0x28, 0x2b).r(m_sio[3], FUNC(z80sio_device::ba_cd_r)).w(FUNC(p8k_state::sio8_w<3>));
-	map(0x2c, 0x2f).r(m_ctc8[1], FUNC(z80ctc_device::read)).w(FUNC(p8k_state::ctc8_w<1>));
-	map(0x3c, 0x3c).rw(m_dma, FUNC(z80dma_device::read), FUNC(z80dma_device::write));
+	map(0x00, 0x00).mirror(0x0003).select(0xff00).w(FUNC(p8k_state::adp_w)); // MH7489
+	map(0x04, 0x04).mirror(0xff03).rw(FUNC(p8k_state::res_rff_r), FUNC(p8k_state::res_rff_w));
+	map(0x08, 0x0b).mirror(0xff00).r(m_ctc8[0], FUNC(z80ctc_device::read)).w(FUNC(p8k_state::ctc8_w<0>));
+	map(0x0c, 0x0f).mirror(0xff00).r(m_pio0, FUNC(z80pio_device::read_alt)).w(FUNC(p8k_state::pio0_w));
+	map(0x10, 0x10).mirror(0xff00).lw8(NAME([this] (uint8_t data) { m_p16a = data; }));   // data to the 16 bit board
+	map(0x14, 0x14).mirror(0xff00).w(FUNC(p8k_state::p16b_w));   // status/strobe/INT to the 16 bit board
+	map(0x18, 0x1b).mirror(0xff00).rw(m_pio1, FUNC(z80pio_device::read_alt), FUNC(z80pio_device::write_alt));
+	map(0x1c, 0x1f).mirror(0xff00).rw(m_pio2, FUNC(z80pio_device::read_alt), FUNC(z80pio_device::write_alt));
+	map(0x20, 0x21).mirror(0xff00).m(m_i8272, FUNC(i8272a_device::map));
+	map(0x24, 0x27).mirror(0xff00).r(m_sio[2], FUNC(z80sio_device::ba_cd_r)).w(FUNC(p8k_state::sio8_w<2>));
+	map(0x28, 0x2b).mirror(0xff00).r(m_sio[3], FUNC(z80sio_device::ba_cd_r)).w(FUNC(p8k_state::sio8_w<3>));
+	map(0x2c, 0x2f).mirror(0xff00).r(m_ctc8[1], FUNC(z80ctc_device::read)).w(FUNC(p8k_state::ctc8_w<1>));
+	map(0x3c, 0x3c).mirror(0xff00).rw(m_dma, FUNC(z80dma_device::read), FUNC(z80dma_device::write));
 }
 
 
 
-uint8_t p8k_state::port0_r(offs_t offset)
+// any access to RES_RFF (04H) resets the reset flip-flop and releases the ADP (only possible once after reset)
+void p8k_state::release_adp()
 {
-	// ADP is write-only; any access to RES_RFF (04H) resets the reset flip-flop
-	if (!machine().side_effects_disabled() && (offset & 4) && m_rff)
+	if (m_rff)
 	{
 		m_rff = false;
 		for (int i = 0; i < 16; i++)
 			adp_update(i);
 	}
+}
+
+uint8_t p8k_state::res_rff_r()
+{
+	if (!machine().side_effects_disabled())
+		release_adp();
 	return 0;
 }
 
-// see memory explanation above
-void p8k_state::port0_w(offs_t offset, uint8_t data)
+void p8k_state::res_rff_w(uint8_t data)
 {
-	if (offset & 4)
-	{
-		// RES_RFF: a dummy output releases the ADP (only possible once after reset)
-		port0_r(offset);
-		return;
-	}
+	release_adp();
+}
 
-	// WEADP: the slice is selected by the high address byte (register B) of OUT (C),r
-	const int slice = m_maincpu->state_int(Z80_B) >> 4;
+// see memory explanation above
+void p8k_state::adp_w(offs_t offset, uint8_t data)
+{
+	// WEADP: the slice is selected by A12-A15 (register B of OUT (C),r)
+	int const slice = offset >> 12;
 	data &= 7;
 	if (data > 4 || data == 3)
 		logerror("Invalid ADP control word %X for slice %d\n", data, slice);
@@ -602,9 +624,8 @@ void p8k_state::fdc_motor_w(uint8_t data)
 	m_i8272->tc_w(m_dma_int || m_fdc_tc);
 	for (int i = 0; i < 2; i++)
 	{
-		floppy_connector *const conn = m_i8272->subdevice<floppy_connector>(util::string_format("%d", i));
-		if (conn && conn->get_device())
-			conn->get_device()->mon_w(BIT(data, i));
+		if (floppy_image_device *const floppy = m_floppy[i]->get_device())
+			floppy->mon_w(BIT(data, i));
 	}
 }
 
@@ -624,14 +645,14 @@ static INPUT_PORTS_START( p8k )
 
 	PORT_START("NMI")
 	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("NMI / RESET (with Ctrl)") PORT_CODE(KEYCODE_PAUSE) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(p8k_state::nmi_button), 0)
+	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Hold for RESET instead of NMI") PORT_CODE(KEYCODE_LCONTROL) PORT_CODE(KEYCODE_RCONTROL)
 INPUT_PORTS_END
 
 INPUT_CHANGED_MEMBER(p8k_state::nmi_button)
 {
 	// Ctrl+Pause is the RESET button; the keyboard of the console terminal takes all keys,
 	// so the reset key of the emulator (F3) does not reach MAME
-	input_manager &input = machine().input();
-	if (newval && (input.code_pressed(KEYCODE_LCONTROL) || input.code_pressed(KEYCODE_RCONTROL)))
+	if (newval && BIT(m_keys->read(), 1))
 	{
 		machine().schedule_soft_reset();
 		return;
@@ -646,7 +667,7 @@ INPUT_CHANGED_MEMBER(p8k_state::nmi_button)
 
 void p8k_state::machine_reset()
 {
-	for (unsigned i = 0; i < 8; i++)
+	for (uint32_t i = 0; i < 8; i++)
 		baud_stop(i);
 	if (m_cpu16)
 		board16_reset();
@@ -669,8 +690,8 @@ void p8k_state::machine_reset()
 
 ***************************************************************************/
 
-constexpr XTAL CLK_CPU = XTAL(4'000'000);
-constexpr XTAL CLK_CTC = XTAL(9'832'000) / 8;   // 1.229 MHz: CTC trigger input (baud rate generators, real-time clock)
+constexpr XTAL CLK_CPU = 16_MHz_XTAL / 4;
+constexpr XTAL CLK_CTC = 9.832_MHz_XTAL / 8;   // 1.229 MHz: CTC trigger input (baud rate generators, real-time clock)
 
 // System Configuration Register control bits 0-3
 constexpr uint8_t SCR_BD_MEMON   = 0x01;    // Use off-board memory (disable monitor ROM and local RAM)
@@ -712,7 +733,7 @@ TIMER_CALLBACK_MEMBER(p8k_state::baud_tick)
 }
 
 // called for every write to the SIO channel and every change of its inputs
-void p8k_state::baud_wake(unsigned channel)
+void p8k_state::baud_wake(uint32_t channel)
 {
 	baud_generator &baud = m_baud[channel];
 	if (!baud.tconst)
@@ -726,14 +747,14 @@ void p8k_state::baud_wake(unsigned channel)
 	}
 }
 
-void p8k_state::baud_stop(unsigned channel)
+void p8k_state::baud_stop(uint32_t channel)
 {
 	m_baud[channel].control = 0;
 	m_baud[channel].tconst = 0;
 	m_baud[channel].timer->enable(false);
 }
 
-void p8k_state::baud_ctc_w(unsigned channel, uint8_t data)
+void p8k_state::baud_ctc_w(uint32_t channel, uint8_t data)
 {
 	baud_generator &baud = m_baud[channel];
 	if (BIT(baud.control, 2))
@@ -754,27 +775,27 @@ void p8k_state::baud_ctc_w(unsigned channel, uint8_t data)
 	}
 }
 
-template <unsigned N> void p8k_state::ctc8_w(offs_t offset, uint8_t data)
+template <uint32_t N> void p8k_state::ctc8_w(offs_t offset, uint8_t data)
 {
 	m_ctc8[N]->write(offset, data);
 	if (offset < (N ? 3 : 1))
 		baud_ctc_w(N ? (4 + offset) : 7, data);
 }
 
-template <unsigned N> void p8k_state::ctc16_w(offs_t offset, uint8_t data)
+template <uint32_t N> void p8k_state::ctc16_w(offs_t offset, uint8_t data)
 {
 	m_ctc[N]->write(offset, data);
 	if (offset < (N ? 1 : 3))
 		baud_ctc_w(N ? 3 : offset, data);
 }
 
-template <unsigned N> void p8k_state::sio8_w(offs_t offset, uint8_t data)
+template <uint32_t N> void p8k_state::sio8_w(offs_t offset, uint8_t data)
 {
 	m_sio[N]->ba_cd_w(offset, data);
 	baud_wake(N * 2 + BIT(offset, 1));
 }
 
-template <unsigned N> void p8k_state::sio16_w(offs_t offset, uint8_t data)
+template <uint32_t N> void p8k_state::sio16_w(offs_t offset, uint8_t data)
 {
 	m_sio[N]->cd_ba_w(offset, data);
 	baud_wake(N * 2 + BIT(offset, 0));
@@ -911,7 +932,7 @@ void p8k_state::soft_reset_w(uint8_t dummy)
 		m_ctc[1]->reset();
 		m_sio[0]->reset();
 		m_sio[1]->reset();
-		for (unsigned i = 0; i < 4; i++)
+		for (uint32_t i = 0; i < 4; i++)
 			baud_stop(i);
 		m_u_pio0->reset();
 		m_u_pio1->reset();
@@ -1211,6 +1232,11 @@ void p8k_state::board16_reset()
 	m_p16a = m_p16b = 0;
 	m_u_pio0_a_bus = 0;
 	m_ardy0 = m_ardy1 = false;
+	// a PIO drops its interrupt request on a reset without reporting it
+	m_vi_pending = false;
+	m_vi_asserted = false;
+	m_vi_timer->reset();
+	m_cpu16->set_input_line(z8001_device::VI_LINE, CLEAR_LINE);
 	m_view_code.select(0);
 	m_view_data.select(0);
 	m_view_stck.select(0);
@@ -1407,7 +1433,7 @@ void p8k_console_devices(device_slot_interface &device)
 }
 
 // One serial port; channel as in baud_tick()
-void p8k_state::add_tty(machine_config &config, const char *tag, unsigned channel, void (*options)(device_slot_interface &), const char *dflt)
+void p8k_state::add_tty(machine_config &config, const char *tag, uint32_t channel, void (*options)(device_slot_interface &), const char *dflt)
 {
 	auto &sio = m_sio[channel >> 1];
 	bool const dcd = channel != 1 && channel != 5;   // not connected on the console and on tty5
@@ -1468,7 +1494,7 @@ void p8k_state::p8k(machine_config &config)
 	ctc1.intr_callback().set_inputline(m_maincpu, INPUT_LINE_IRQ0);
 	ctc1.set_reload_on_reset(true);
 
-	for (unsigned i = 2; i < 4; i++)
+	for (uint32_t i = 2; i < 4; i++)
 		Z80SIO(config, m_sio[i], 16_MHz_XTAL / 4).out_int_callback().set_inputline(m_maincpu, INPUT_LINE_IRQ0);
 	add_tty(config, "tty0", 4);
 	add_tty(config, "rs232", 5, p8k_console_devices, "adm31");   // tty1, the system console
@@ -1494,11 +1520,6 @@ void p8k_state::p8k(machine_config &config)
 	FLOPPY_CONNECTOR(config, "i8272:1", p8k_floppies, "525qd", floppy_image_device::default_mfm_floppy_formats);
 
 	SOFTWARE_LIST(config, "flop_list").set_original("p8000_flop");
-
-	/* sound hardware */
-	SPEAKER(config, "mono").front_center();
-
-	BEEP(config, "beeper", 3250).add_route(ALL_OUTPUTS, "mono", 0.5);
 }
 
 void p8k_state::p8k_16(machine_config &config)
@@ -1551,7 +1572,7 @@ void p8k_state::p8k_16(machine_config &config)
 	// by edge instead: 2.5 million timer events per second cost most of the speed.
 	m_ctc[1]->set_clk<2>(CLK_CTC);
 
-	for (unsigned i = 0; i < 2; i++)
+	for (uint32_t i = 0; i < 2; i++)
 		Z80SIO(config, m_sio[i], CLK_CPU).out_int_callback().set(FUNC(p8k_state::p8k_16_daisy_interrupt));
 	add_tty(config, "tty4", 0);
 	add_tty(config, "u_rs232", 1);   // tty5, the terminal of the 16 bit monitor when the 8 bit part is inactive
