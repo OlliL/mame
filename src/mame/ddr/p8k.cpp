@@ -8,10 +8,11 @@
     Original skeleton: 09/2009 Fabio Priuli, based on Matt Knoth's emulator.
     P8000emu (http://knothusa.net/Home.php) has been a great source of info.
     Other info from
-      * http://www.pofo.de/P8000/notes/books/ (hardware manual "Hardwarehandbuch")
-      * http://www.pofo.de/P8000/ (firmware, UDOS and WEGA sources)
-      * http://www.pofo.de/P8000/notes/plaene/8-Bit-Rechner/ (schematics of the
-        8 bit board P8000/8.1, Ms 889 254-2, with parts list and layout)
+      * https://www.pofo.de/P8000/ (hardware manual "Hardwarehandbuch" and the
+        other books, schematics of the 8 bit board P8000/8.1, Ms 889 254-2,
+        with parts list and layout)
+    How to start and use the machines in MAME, and where to find the disks:
+      * https://www.pofo.de/P8000/mame.php
 
     Machines
       * p8000  : 8 bit board (U880 = Z80) with monitor MON8 3.1 "NUR8BIT"
@@ -127,8 +128,10 @@
     Installing WEGA 3.1 on an empty hard disk (software list "p8000_flop")
       * The image needs 1024 cylinders, 5 heads and 18 sectors of 512 bytes:
         "chdman createhd -o wega.chd -chs 1024,5,18 -ss 512".
-      * The WEGA start floppy stays in the first drive, the installation
-        floppies go into the second one once sa.install is running.
+      * The machine is started with the WEGA start floppy in the first drive
+        and the second one empty.  Once sa.install is loaded (it asks for the
+        date), the start floppy has to be taken out before the input file system
+        fd(1,0) is confirmed; the installation floppies go into the second drive.
       * At "Press NMI" type " O U" instead: the hardware test fails on an
         unformatted disk.  Then "boot", and "ud(0,0)sa.format" (disk type 4),
         sa.verify, sa.mkfs and sa.install (root and usr) at "Boot :".
