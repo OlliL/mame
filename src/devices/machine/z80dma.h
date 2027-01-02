@@ -120,7 +120,7 @@ protected:
 	void enable();
 	void disable();
 	u8 num_follow() const noexcept { return m_num_follow; }
-	virtual u16 byte_counter() const { return m_byte_counter; }
+	virtual u16 byte_counter() const;
 	int is_ready();
 	void interrupt_check();
 	void trigger_interrupt(int level);

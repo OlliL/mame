@@ -645,6 +645,17 @@ TIMER_CALLBACK_MEMBER(z80dma_device::clock_w)
 }
 
 
+//-------------------------------------------------
+//  byte_counter - the byte counter as the CPU
+//  reads it
+//-------------------------------------------------
+
+u16 z80dma_device::byte_counter() const
+{
+	return m_byte_counter;
+}
+
+
 /****************************************************************************
  * READ/WRITE INTERFACES
  ****************************************************************************/

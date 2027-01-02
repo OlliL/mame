@@ -88,6 +88,7 @@ z80ctc_device::z80ctc_device(const machine_config &mconfig, device_type type, co
 	, m_intr_cb(*this)
 	, m_zc_cb(*this)
 	, m_vector(0)
+	, m_reload_on_reset(false)
 {
 }
 
