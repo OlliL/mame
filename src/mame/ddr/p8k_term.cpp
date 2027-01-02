@@ -5,12 +5,12 @@
     P8000 console terminal
 
     Emulation of the terminal of the P8000 (firmware ZFT/KEAW 5.0).  The
-    firmware runs unchanged on a U882 (Z8) microcontroller, so ADM-31 and
+    firmware runs unchanged on a UB8840 (Z8) microcontroller, so ADM-31 and
     VT100 mode both come from the firmware itself; the power-on mode is
     ADM-31.
 
     Hardware, as far as it is known from the firmware sources:
-      * U882 (Z8612 with its own ROM bus) at 7.3728 MHz, firmware ROM 4 KB
+      * UB8840 (Z8612 with its own ROM bus) at 7.3728 MHz, firmware ROM 4 KB
         (2732) in program memory 0000-0FFF
       * refresh memory (24 x 80 characters + row address table) at
         1000-17FF of the data memory, i8275 CRTC at 1C00/1C01

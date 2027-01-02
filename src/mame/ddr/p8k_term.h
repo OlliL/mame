@@ -4,7 +4,7 @@
 
     P8000 console terminal
 
-    The terminal firmware (U882, i8275, ADM-31 after power on) is emulated
+    The terminal firmware (UB8840, i8275, ADM-31 after power on) is emulated
     by running it.  The device is meant for the console slot of the P8000
     drivers only and is not part of the default RS-232 device list.
 
