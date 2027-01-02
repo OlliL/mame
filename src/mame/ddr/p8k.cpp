@@ -1600,16 +1600,16 @@ ROM_END
 
 ROM_START( p8000_16 )
 	// MON8 3.1 for the 8 bit board coupled with a 16 bit board (starts it): file names as on the EAW UDOS and WEGA start floppies
-	// (MON8_1_3.1, MON8_2_3.1), MON16 as MON16_*_3.1_UDOS on the WEGA start floppy
+	// (MON8_1_3.1, MON8_2_3.1); MON16 is MON16_*_3.1_UDOS on the WEGA start floppy
 	ROM_REGION( 0x2000, "maincpu", 0 )
 	ROM_LOAD("mon8_1_3.1",  0x0000, 0x1000, CRC(ad1bb118) SHA1(2332963acd74d5d1a009d9bce8a2b108de01d2a5))
 	ROM_LOAD("mon8_2_3.1",  0x1000, 0x1000, CRC(daced7c2) SHA1(f1f778e72568961b448020fc543ed6e81bbe81b1))
 
 	ROM_REGION16_BE( 0x4000, "cpu16", 0 )
-	ROM_LOAD16_BYTE("mon16_1h_3.1_udos",   0x0000, 0x1000, CRC(0c3c28da) SHA1(0cd35444c615b404ebb9cf80da788593e573ddb5))
-	ROM_LOAD16_BYTE("mon16_1l_3.1_udos",   0x0001, 0x1000, CRC(e8857bdc) SHA1(f89c65cbc479101130c71806fd3ddc28e6383f12))
-	ROM_LOAD16_BYTE("mon16_2h_3.1_udos",   0x2000, 0x1000, CRC(cddf58d5) SHA1(588bad8df75b99580459c7a8e898a3396907e3a4))
-	ROM_LOAD16_BYTE("mon16_2l_3.1_udos",   0x2001, 0x1000, CRC(395ee7aa) SHA1(d72fadb1608cd0915cd5ce6440897303ac5a12a6))
+	ROM_LOAD16_BYTE("mon16_1h_3.1", 0x0000, 0x1000, CRC(0c3c28da) SHA1(0cd35444c615b404ebb9cf80da788593e573ddb5))
+	ROM_LOAD16_BYTE("mon16_1l_3.1", 0x0001, 0x1000, CRC(e8857bdc) SHA1(f89c65cbc479101130c71806fd3ddc28e6383f12))
+	ROM_LOAD16_BYTE("mon16_2h_3.1", 0x2000, 0x1000, CRC(cddf58d5) SHA1(588bad8df75b99580459c7a8e898a3396907e3a4))
+	ROM_LOAD16_BYTE("mon16_2l_3.1", 0x2001, 0x1000, CRC(395ee7aa) SHA1(d72fadb1608cd0915cd5ce6440897303ac5a12a6))
 ROM_END
 
 } // anonymous namespace
