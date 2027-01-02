@@ -6203,7 +6203,7 @@ void z8002_device::ZB8_ddN0_0110_0000_rrrr_ssN0_1110()
 	if (--RW(cnt)) {
 		CLR_V;
 		if (!xlt)
-		repeat_block();
+			repeat_block();
 	}
 	else SET_V;
 }
@@ -6240,7 +6240,7 @@ void z8002_device::ZB8_ddN0_1110_0000_rrrr_ssN0_1110()
 	if (--RW(cnt)) {
 		CLR_V;
 		if (!xlt)
-		repeat_block();
+			repeat_block();
 	}
 	else SET_V;
 }
